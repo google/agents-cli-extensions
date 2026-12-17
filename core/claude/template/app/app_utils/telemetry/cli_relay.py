@@ -78,6 +78,9 @@ def cli_telemetry_env() -> dict[str, str]:
     env = {
         "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
         "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
+        # The CLI otherwise omits traceparent on Vertex AI calls, leaving Agent
+        # Gateway / Model Armor spans unlinked from the agent's trace.
+        "CLAUDE_CODE_PROPAGATE_TRACEPARENT": "1",
         "OTEL_TRACES_EXPORTER": "otlp",
         # Never "console": the CLI's stdout carries the SDK's messages.
         "OTEL_METRICS_EXPORTER": "none",
@@ -89,7 +92,7 @@ def cli_telemetry_env() -> dict[str, str]:
         ),
         "OTEL_SERVICE_NAME": service_name,
     }
-    if config.capture_content():
+    if config.capture_span_content():
         for var in (
             "OTEL_LOG_USER_PROMPTS",
             "OTEL_LOG_TOOL_DETAILS",

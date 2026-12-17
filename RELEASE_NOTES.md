@@ -1,5 +1,25 @@
 # Release notes
 
+## [1.18.0] - 2026-12-17
+
+- Claude: Serve the REST API of ADK's `api_server`, so
+  `agents-cli run --url <server> --mode adk --app-name app`,
+  `agents-cli aqua attach`, and other ADK clients work against a Claude agent
+  (`/run_live` is not served, and sessions cannot be created with `events`).
+  With `--session-type cloud_sql`, REST sessions and turn events persist in
+  Cloud SQL across restarts and instances.
+- Claude: Align `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` with ADK's
+  four modes (`NO_CONTENT`, `SPAN_ONLY`, `EVENT_ONLY`, `SPAN_AND_EVENT`), and
+  disable completion-hook uploads when
+  `GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY=false` or
+  `OTEL_INSTRUMENTATION_GENAI_COMPLETION_HOOK=none`.
+- Claude: Propagate W3C `traceparent` on outbound Vertex AI, MCP, and
+  `remote_agent` A2A calls so egress Agent Gateway and Model Armor spans appear
+  in the Agent Runtime Security tab.
+- Claude: Fix an intermittent startup race in BigQuery Agent Analytics
+  (`--bq-analytics`) where some `v_*` views failed to create, and align
+  recorded tool metadata and response formatting with ADK and AQuA.
+
 ## [1.17.0] - 2026-12-02
 
 - Claude: Export `gen_ai.invoke_workflow.duration` for top-level turns and set

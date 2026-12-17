@@ -21,6 +21,9 @@ import os
 import uuid
 from typing import Any
 
+from opentelemetry.util.genai.types import ContentCapturingMode
+from opentelemetry.util.genai.utils import get_content_capturing_mode
+
 from app.app_utils import settings
 
 _TELEMETRY_ENDPOINT = "https://telemetry.googleapis.com"
@@ -34,10 +37,25 @@ def cloud_export_enabled() -> bool:
     return value is None or value.lower() in ("true", "1")
 
 
-def capture_content() -> bool:
+def capture_mode() -> ContentCapturingMode:
+    """Active content capturing mode (`NO_CONTENT`, `SPAN_ONLY`, `EVENT_ONLY`, `SPAN_AND_EVENT`)."""
+    return get_content_capturing_mode()
+
+
+def capture_span_content() -> bool:
     """Whether prompts, replies and tool arguments and results go into spans."""
-    capture = os.environ.get("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "")
-    return capture.lower() not in ("", "false", "no_content")
+    return capture_mode() in (
+        ContentCapturingMode.SPAN_ONLY,
+        ContentCapturingMode.SPAN_AND_EVENT,
+    )
+
+
+def capture_event_content() -> bool:
+    """Whether prompts, replies and tool arguments and results go into log events."""
+    return capture_mode() in (
+        ContentCapturingMode.EVENT_ONLY,
+        ContentCapturingMode.SPAN_AND_EVENT,
+    )
 
 
 def on_agent_runtime() -> bool:

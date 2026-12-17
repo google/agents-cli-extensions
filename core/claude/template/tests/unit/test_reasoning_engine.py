@@ -18,8 +18,10 @@ from __future__ import annotations
 
 import json
 import uuid
+from contextlib import aclosing
 from unittest.mock import AsyncMock, patch
 
+import anyio
 import pytest
 from claude_agent_sdk.types import (
     AssistantMessage,
@@ -34,7 +36,8 @@ from claude_agent_sdk.types import (
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.app_utils import reasoning_engine
+from app.app_utils import reasoning_engine, rest_sessions
+from app.app_utils.a2a import APP_NAME
 
 _USER = "user-1"
 _AGENT = reasoning_engine.agent_name()
@@ -349,6 +352,60 @@ def test_a_failed_save_of_the_events_still_ends_the_turn(client, sessions_api):
     assert event["content"]["parts"] == [{"text": "ok"}]
 
 
+def _texts(views: list[dict]) -> list[str]:
+    return [view["content"]["parts"][0]["text"] for view in views]
+
+
+def test_a_turn_the_caller_stops_reading_is_saved_as_far_as_it_got(monkeypatch):
+    saved: list[list[str]] = []
+
+    async def append_views(user_id, session_id, views):
+        saved.append(_texts(views))
+
+    monkeypatch.setattr(rest_sessions, "append_views", append_views)
+    turns = _FakeTurns(
+        [
+            AssistantMessage(content=[TextBlock(text="first")], model="m"),
+            AssistantMessage(content=[TextBlock(text="second")], model="m"),
+        ]
+    )
+
+    async def read_one_event() -> None:
+        events = reasoning_engine.turn_events("hi", "hi", _USER, "s-1")
+        async with aclosing(events):
+            async for _ in events:
+                break  # as a client that disconnects
+
+    with patch.object(reasoning_engine, "stream_turn", turns):
+        anyio.run(read_one_event)
+
+    assert saved == [["hi", "first"]]
+
+
+def test_a_cancelled_turn_is_saved(monkeypatch):
+    saved: list[list[str]] = []
+
+    async def append_views(user_id, session_id, views):
+        await anyio.sleep(0)  # a save that awaits, as a store on the network does
+        saved.append(_texts(views))
+
+    monkeypatch.setattr(rest_sessions, "append_views", append_views)
+
+    async def turn(prompt, options, conversation_id, user_id=None):
+        yield AssistantMessage(content=[TextBlock(text="first")], model="m")
+        await anyio.sleep_forever()
+
+    async def cancel_after_one_event() -> None:
+        with anyio.CancelScope() as scope:
+            async for _ in reasoning_engine.turn_events("hi", "hi", _USER, "s-1"):
+                scope.cancel()
+
+    with patch.object(reasoning_engine, "stream_turn", turn):
+        anyio.run(cancel_after_one_event)
+
+    assert saved == [["hi", "first"]]
+
+
 @pytest.mark.parametrize(
     "method", ["async_get_session", "async_list_sessions", "async_delete_session"]
 )
@@ -440,6 +497,13 @@ def test_bad_calls_are_refused_before_a_turn_runs(client, path, body, status, de
     assert response.status_code == status
     assert detail in response.json()["detail"]
     assert turns.calls == []
+
+
+def test_list_apps_names_the_app_and_its_agent_as_adks_server_does(client):
+    assert client.get("/list-apps").json() == [APP_NAME]
+
+    [app] = client.get("/list-apps", params={"detailed": "true"}).json()["apps"]
+    assert (app["name"], app["rootAgentName"]) == (APP_NAME, _AGENT)
 
 
 def test_a_body_that_is_not_json_is_refused(client):

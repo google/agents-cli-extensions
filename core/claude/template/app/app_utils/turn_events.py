@@ -70,6 +70,8 @@ class ModelCallEnded:
     started_ns: int
     # Why the call failed (AssistantMessage.error, e.g. "rate_limit"), or None.
     error: str | None
+    # The id of the model's response, which its AssistantMessages share.
+    message_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -363,6 +365,7 @@ class TurnParser:
                 first_token_at=call.first_token_at,
                 started_ns=call.started_ns,
                 error=call.error,
+                message_id=call.message_id,
             )
         )
         for block in call.blocks:

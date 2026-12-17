@@ -2,7 +2,7 @@
 
 > **Experimental.** Agent Runtime and Cloud Run are the supported deployment targets.
 
-Run a Claude Agent SDK agent through the `agents-cli` lifecycle: scaffold, run, evaluate, and deploy. The template scaffolds an agent that calls Claude on Gemini platform and is served over [A2A](https://a2a-protocol.org), with no ADK dependency. It overrides only the commands that depend on the framework, and the rest, such as `deploy`, `infra`, and `eval grade`, run natively.
+Run a Claude Agent SDK agent through the `agents-cli` lifecycle: scaffold, run, evaluate, and deploy. The template scaffolds an agent that calls Claude on Gemini platform and is served over [A2A](https://a2a-protocol.org) and the REST API of ADK's `api_server`, with no ADK dependency. It overrides only the commands that depend on the framework, and the rest, such as `deploy`, `infra`, and `eval grade`, run natively.
 
 | Command | Behavior in a Claude project |
 |---------|------------------------------|

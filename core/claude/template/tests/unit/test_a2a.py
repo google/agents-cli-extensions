@@ -430,3 +430,17 @@ def test_on_agent_runtime_a_turn_waits_for_its_memory_ingest(
         _send_message(app)
 
     assert flush.await_count == (1 if waits else 0)
+
+
+def test_agent_card_is_served_at_app_and_root_well_known_paths():
+    app = FastAPI(telemetry=FASTAPI_TELEMETRY)
+    a2a.add_a2a_routes(app)
+    client = TestClient(app)
+
+    scoped = client.get("/a2a/app/.well-known/agent-card.json")
+    root = client.get("/.well-known/agent-card.json")
+
+    assert scoped.status_code == 200
+    assert root.status_code == 200
+    assert root.json() == scoped.json()
+    assert root.json()["supportedInterfaces"][0]["url"].endswith("/a2a/app")

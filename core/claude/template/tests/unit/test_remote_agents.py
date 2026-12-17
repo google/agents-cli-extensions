@@ -316,13 +316,31 @@ class TestRemoteAgent:
         assert follow_up == first
         assert other != first
 
-    def test_does_not_carry_the_trace_context(self, fetch_id_token, default, agent):
-        # The remote agent records a trace of its own.
+    def test_carries_the_trace_context(self, fetch_id_token, default, agent):
         tracer = TracerProvider().get_tracer(__name__)
-        with tracer.start_as_current_span("turn"):
+        with tracer.start_as_current_span("turn") as span:
             ask(remote_agent("weather", URL), "hi")
+            ctx = span.get_span_context()
+        _, headers = agent.requests[-1]
+        assert (
+            headers["traceparent"]
+            == f"00-{ctx.trace_id:032x}-{ctx.span_id:016x}-{ctx.trace_flags:02x}"
+        )
+
+    def test_omits_traceparent_without_an_active_span(
+        self, fetch_id_token, default, agent
+    ):
+        ask(remote_agent("weather", URL), "hi")
         _, headers = agent.requests[-1]
         assert "traceparent" not in headers
+
+    def test_explicit_traceparent_header_wins(self, fetch_id_token, default, agent):
+        custom = "00-11111111111111111111111111111111-2222222222222222-01"
+        tracer = TracerProvider().get_tracer(__name__)
+        with tracer.start_as_current_span("turn"):
+            ask(remote_agent("weather", URL, headers={"traceparent": custom}), "hi")
+        _, headers = agent.requests[-1]
+        assert headers["traceparent"] == custom
 
 
 class FakeMetadataIDToken:
@@ -425,7 +443,8 @@ class TestAgentRuntimeAgent:
             "https://www.googleapis.com/auth/cloud-platform"
         ]
         first, second = agent.requests
-        assert "traceparent" not in first[1]
+        assert "traceparent" in first[1]
+        assert "traceparent" not in second[1]
         assert first[1]["authorization"] == "Bearer access-token-1"
         assert second[1]["authorization"] == "Bearer access-token-2"
         # The card's off-origin endpoint is pinned to the passthrough host.

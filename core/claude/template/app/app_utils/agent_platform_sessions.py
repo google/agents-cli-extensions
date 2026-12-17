@@ -47,6 +47,7 @@ import logging
 import os
 import threading
 import time
+import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import Any
 
@@ -59,6 +60,7 @@ from google.cloud.aiplatform_v1 import (
     AppendEventRequest,
     Content,
     CreateSessionRequest,
+    EventActions,
     EventMetadata,
     ListEventsRequest,
     ListSessionsRequest,
@@ -241,6 +243,21 @@ async def delete_session(session_id: str) -> None:
     operation = await _api().delete_session(name=await _name(session_id))
     await operation.result()
     _last_seq.pop(session_id, None)
+
+
+async def update_state(session_id: str, delta: Mapping[str, Any]) -> None:
+    """Change the session's state, with an event: the API has no other way.
+
+    The event has neither a transcript entry nor a view, so readers skip it.
+    """
+    event = SessionEvent(
+        author="user",
+        # ADK's prefix for the invocation of a state change without a turn.
+        invocation_id=f"p-{uuid.uuid4()}",
+        timestamp=_at(_next_seq(session_id)),
+        actions=EventActions(state_delta=dict(delta)),
+    )
+    await _append(session_id, event)
 
 
 async def append_views(session_id: str, views: Sequence[Mapping[str, Any]]) -> None:

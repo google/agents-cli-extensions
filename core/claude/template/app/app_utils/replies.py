@@ -31,7 +31,7 @@ from claude_agent_sdk import (
     UserMessage,
 )
 
-from app.app_utils.telemetry.config import capture_content
+from app.app_utils.telemetry.config import capture_event_content
 from app.app_utils.turn_events import subagent_name
 
 
@@ -80,9 +80,9 @@ def record(reply: TurnReply, message: Message) -> TurnReply:
         reply.result = message
         reply.session_id = message.session_id
         # A denied tool call doesn't fail the turn. Its arguments are logged only
-        # with content capture on.
+        # with event content capture on.
         for denial in message.permission_denials or []:
-            if not capture_content() and isinstance(denial, dict):
+            if not capture_event_content() and isinstance(denial, dict):
                 denial = denial.get("tool_name")
             logging.warning("Claude agent was denied a tool call: %s", denial)
         if message.is_error:

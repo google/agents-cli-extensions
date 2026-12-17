@@ -29,6 +29,7 @@ from dotenv import load_dotenv
 from app.app_utils.telemetry import (
     cli_relay,
     config,
+    debug_traces,
     logs,
     metrics,
     request_flush,
@@ -73,7 +74,11 @@ def setup_telemetry() -> None:
             exporting = True
         except Exception as e:  # no GCP creds (local dev)
             logging.warning("Cloud telemetry export not configured: %s", e)
-    if not exporting:
+    recording = exporting
+    if debug_traces.enabled():
+        debug_traces.install()
+        recording = True
+    if not recording:
         # OpenInference fails the turn when it ends a non-recording span with
         # gen_ai.* attributes on.
         os.environ.setdefault("OPENINFERENCE_ENABLE_GENAI_SEMCONV", "false")

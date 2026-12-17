@@ -18,21 +18,28 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import threading
-from typing import Any
+from concurrent.futures import ThreadPoolExecutor
+from typing import TYPE_CHECKING
 
 from app.app_utils.bq_analytics import schema
 
+if TYPE_CHECKING:
+    from google.api_core.retry import Retry
+    from google.cloud import bigquery
+
 _VIEW_HASH_LABEL = "view_query_sha256"
+_TIMEOUT_SECONDS = 10.0
+_VIEW_WORKERS = 4
 
 
-def ensure_table(client: Any, table_id: str) -> None:
+def ensure_table(client: bigquery.Client, table_id: str) -> None:
     """Create the events table unless it exists."""
     from google.api_core.exceptions import Conflict, NotFound
     from google.cloud import bigquery
 
+    retry = bigquery.DEFAULT_RETRY.with_timeout(20.0)
     try:
-        client.get_table(table_id)
+        client.get_table(table_id, retry=retry, timeout=_TIMEOUT_SECONDS)
     except NotFound:
         table = bigquery.Table(
             table_id,
@@ -46,21 +53,26 @@ def ensure_table(client: Any, table_id: str) -> None:
         table.clustering_fields = schema.CLUSTERING_FIELDS
         table.labels = {"adk_schema_version": schema.SCHEMA_VERSION}
         try:
-            client.create_table(table)
+            client.create_table(table, retry=retry, timeout=_TIMEOUT_SECONDS)
         except Conflict:
             pass  # another instance created it first
 
 
-def ensure_views(client: Any, project: str, dataset: str, table_id: str) -> None:
+def ensure_views(
+    client: bigquery.Client, project: str, dataset: str, table_id: str
+) -> None:
     """Create or update the views whose query hash label is out of date."""
     from google.cloud import bigquery
 
+    retry = bigquery.DEFAULT_RETRY.with_timeout(20.0)
     labels = {
         item.table_id: (item.labels or {}).get(_VIEW_HASH_LABEL)
-        for item in client.list_tables(f"{project}.{dataset}")
+        for item in client.list_tables(
+            f"{project}.{dataset}", retry=retry, timeout=_TIMEOUT_SECONDS
+        )
     }
     columns = list(schema.VIEW_COMMON_COLUMNS)
-    writes = []
+    writes: list[tuple[bigquery.Table, bool]] = []
     for event_type, extra in schema.EVENT_VIEW_DEFS.items():
         # The tables API, unlike a query job, needs only dataset write.
         view = bigquery.Table(
@@ -75,30 +87,36 @@ def ensure_views(client: Any, project: str, dataset: str, table_id: str) -> None
         if labels.get(view.table_id, "") == digest:
             continue
         view.labels = {_VIEW_HASH_LABEL: digest}
-        writes.append(
-            threading.Thread(
-                target=_write_view,
-                args=(client, view, view.table_id in labels),
-                daemon=True,
-            )
-        )
-    # Creating the views one by one takes over 10 s.
-    for thread in writes:
-        thread.start()
-    for thread in writes:
-        thread.join()
+        writes.append((view, view.table_id in labels))
+    if writes:
+        with ThreadPoolExecutor(max_workers=min(_VIEW_WORKERS, len(writes))) as pool:
+            for view, exists in writes:
+                pool.submit(_write_view, client, view, exists, retry)
 
 
-def _write_view(client: Any, view: Any, exists: bool) -> None:
+def _write_view(
+    client: bigquery.Client, view: bigquery.Table, exists: bool, retry: Retry
+) -> None:
     from google.api_core.exceptions import Conflict
+    from requests.exceptions import SSLError
 
-    try:
-        if not exists:
-            try:
-                client.create_table(view)
-                return
-            except Conflict:
-                pass  # another instance created it first
-        client.update_table(view, ["view_query", "labels"])
-    except Exception as e:
-        logging.warning("BigQuery Agent Analytics view %s: %s", view.table_id, e)
+    for attempt in range(2):
+        try:
+            if not exists:
+                try:
+                    client.create_table(view, retry=retry, timeout=_TIMEOUT_SECONDS)
+                    return
+                except Conflict:
+                    exists = True  # another instance created it first
+            client.update_table(
+                view, ["view_query", "labels"], retry=retry, timeout=_TIMEOUT_SECONDS
+            )
+            return
+        except SSLError as e:
+            # bigquery.DEFAULT_RETRY does not retry SSLError.
+            if attempt == 0:
+                continue
+            logging.warning("BigQuery Agent Analytics view %s: %s", view.table_id, e)
+        except Exception as e:
+            logging.warning("BigQuery Agent Analytics view %s: %s", view.table_id, e)
+            return

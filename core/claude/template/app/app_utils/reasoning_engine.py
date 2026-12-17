@@ -23,6 +23,10 @@ playground work. A session id is a conversation id. With
 `SESSION_TYPE=agent_platform_sessions`, sessions are kept in Agent Platform
 Sessions; otherwise `async_create_session` stores nothing and the other session
 methods are unsupported.
+
+The server also answers `GET /list-apps`, which names the app and its agent as ADK's
+server does. On Agent Runtime, a client calls the engine's `/api/list-apps`, which is
+forwarded here. Clients of ADK's server read the agent's name from it.
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ from collections.abc import AsyncGenerator, AsyncIterator, Mapping
 from contextlib import aclosing
 from typing import Any
 
+import anyio
 from claude_agent_sdk import (
     AssistantMessage,
     Message,
@@ -49,14 +54,28 @@ from google.api_core.exceptions import InvalidArgument, NotFound
 from opentelemetry import trace
 
 from app.agent import root_agent
-from app.app_utils import agent_platform_sessions, memory_bank
+from app.app_utils import agent_platform_sessions, memory_bank, rest_sessions
+from app.app_utils.a2a import APP_NAME
 from app.app_utils.claude import stream_turn
 from app.app_utils.replies import AgentError, result_error, tool_result_text
+from app.app_utils.telemetry import debug_traces
 from app.app_utils.telemetry.config import agent_name, on_agent_runtime
 
 
 def add_reasoning_engine_routes(app: FastAPI) -> None:
-    """Mount the routes Agent Runtime forwards `:query` and `:streamQuery` to."""
+    """Mount `/list-apps` and the routes Agent Runtime forwards its queries to."""
+
+    @app.get("/list-apps")
+    async def list_apps(detailed: bool = False) -> Any:
+        if not detailed:
+            return [APP_NAME]
+        app_info = {
+            "name": APP_NAME,
+            "rootAgentName": agent_name(),
+            "description": "",
+            "language": "python",
+        }
+        return {"apps": [app_info]}
 
     @app.post("/api/reasoning_engine")
     async def query(request: Request) -> dict[str, Any]:
@@ -67,7 +86,7 @@ def add_reasoning_engine_routes(app: FastAPI) -> None:
     async def stream_query(request: Request) -> responses.StreamingResponse:
         _, args = await _input(request, _STREAM_METHODS)
         message = args.get("message")
-        prompt = _prompt(message)
+        prompt = message_text(message)
         user_id = _string(args, "user_id")
         if args.get("session_id") is not None:
             session_id = _string(args, "session_id")
@@ -80,7 +99,7 @@ def add_reasoning_engine_routes(app: FastAPI) -> None:
             )
         else:
             session_id = str(uuid.uuid4())
-        events = _turn(prompt, message, user_id, session_id)
+        events = turn_events(prompt, message, user_id, session_id)
 
         async def lines() -> AsyncIterator[str]:
             async with aclosing(events):
@@ -214,7 +233,7 @@ def _session_id(session: Any) -> str:
     return session.name.split("/")[-1]
 
 
-def _prompt(message: Any) -> str:
+def message_text(message: Any) -> str:
     """The text of a message: a string, or a Content object's text parts."""
     if isinstance(message, str):
         text = message
@@ -234,13 +253,18 @@ def _prompt(message: Any) -> str:
     return text
 
 
-async def _turn(
+async def turn_events(
     prompt: str, user_message: Any, user_id: str, session_id: str
 ) -> AsyncGenerator[dict[str, Any], None]:
     """Run one turn and yield its events; a failed turn ends with an error event.
 
-    With Agent Platform Sessions, the user's message and the events are then
-    appended to the session.
+    The user's message and the events are then appended to the session, when it
+    is one that the session methods or the REST API serve. A turn that the
+    caller stops reading is appended as far as it got.
+
+    Args:
+        prompt: The text the agent gets.
+        user_message: The user's message as the session keeps it.
     """
     invocation_id = f"e-{uuid.uuid4()}"
     tool_names: dict[str, str] = {}
@@ -271,7 +295,11 @@ async def _turn(
         if not failed:
             views.append(_error(invocation_id, str(e)))
             yield views[-1]
-    await _save_views(session_id, views)
+    finally:
+        # A client that disconnects cancels the turn, and the transcript
+        # has the turn by then.
+        with anyio.CancelScope(shield=True):
+            await _save_views(user_id, session_id, views)
 
 
 def _user_event(invocation_id: str, message: Any) -> dict[str, Any]:
@@ -286,12 +314,12 @@ def _user_event(invocation_id: str, message: Any) -> dict[str, Any]:
     return {**_adk_event(invocation_id, "user", parts), "author": "user"}
 
 
-async def _save_views(session_id: str, views: list[dict[str, Any]]) -> None:
+async def _save_views(
+    user_id: str, session_id: str, views: list[dict[str, Any]]
+) -> None:
     """Append the turn's events to its session, so readers of it see the turn."""
-    if not agent_platform_sessions.enabled():
-        return
     try:
-        await agent_platform_sessions.append_views(session_id, views)
+        await rest_sessions.append_views(user_id, session_id, views)
     except Exception:
         # The transcript that turns resume from is already stored.
         logging.warning("Saving the events of the turn failed", exc_info=True)
@@ -332,8 +360,15 @@ def _event(
             parts.append({"function_response": response})
     if not parts:
         return None
-    role = "user" if isinstance(message, UserMessage) else "model"
-    return _adk_event(invocation_id, role, parts)
+    if isinstance(message, AssistantMessage):
+        role, source_id = "model", message.message_id
+    else:
+        results = [b for b in message.content if isinstance(b, ToolResultBlock)]
+        role, source_id = "user", results[0].tool_use_id if results else None
+    event = _adk_event(invocation_id, role, parts)
+    # For the debug routes: the model or tool call whose span is the event's.
+    debug_traces.link(event["id"], source_id)
+    return event
 
 
 def _error(invocation_id: str, message: str) -> dict[str, Any]:

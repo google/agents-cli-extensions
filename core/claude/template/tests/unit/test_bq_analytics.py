@@ -18,24 +18,29 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 from claude_agent_sdk import (
+    AgentDefinition,
     AssistantMessage,
     ClaudeAgentOptions,
     ResultMessage,
     StreamEvent,
     SystemMessage,
     TextBlock,
+    ThinkingBlock,
     ToolResultBlock,
     ToolUseBlock,
     UserMessage,
     create_sdk_mcp_server,
+    tool,
 )
-from google.api_core.exceptions import NotFound
+from google.api_core.exceptions import Conflict, NotFound
 from google.cloud.bigquery.table import TableListItem
 from opentelemetry.sdk.trace import TracerProvider
+from requests.exceptions import SSLError
 
 from app.app_utils import bq_analytics, settings
 from app.app_utils.bq_analytics import schema as agent_events
@@ -182,13 +187,15 @@ def test_a_tool_turn_writes_adks_rows_in_adks_order():
     assert attributes["finish_reason"] == "tool_use"
     assert attributes["usage_metadata"]["cached_content_token_count"] == 40
     assert "time_to_first_token_ms" in json.loads(first_response["latency_ms"])
+    assert _content(first_response)["response"] == "call: mcp__weather__get_weather"
+    assert _content(rows[8])["response"] == "text: 'It's foggy.'"
     assert _content(rows[5]) == {
         "tool": "mcp__weather__get_weather",
         "args": {"city": "SF"},
         "tool_origin": "MCP",
     }
     assert _content(rows[6])["result"] == "60F"
-    assert _content(rows[9]) == {"response": "It's foggy."}
+    assert _content(rows[9]) == {"response": "text: 'It's foggy.'"}
     assert json.loads(rows[11]["attributes"])["session_cost_usd"] == 0.01
 
 
@@ -443,7 +450,7 @@ def test_a_background_subagent_ends_at_its_task_notification():
     # the turn, which closes with the last result.
     assert types.count("LLM_RESPONSE") == 5
     assert types[-3:] == ["AGENT_RESPONSE", "AGENT_COMPLETED", "INVOCATION_COMPLETED"]
-    assert _content(rows[-3]) == {"response": "It's sunny in Tokyo."}
+    assert _content(rows[-3]) == {"response": "text: 'It's sunny in Tokyo.'"}
 
 
 @pytest.mark.parametrize(
@@ -621,6 +628,34 @@ def test_long_content_is_truncated_at_adks_limit():
     assert _content(response)["response"].endswith("...[TRUNCATED]")
 
 
+def test_llm_response_formats_text_and_tool_calls_like_adk():
+    rows = _record(
+        [
+            *_model_call(
+                "m1",
+                [
+                    ThinkingBlock(thinking="hidden", signature="sig"),
+                    TextBlock(text=""),
+                    TextBlock(text="Checking SF."),
+                    ToolUseBlock(id="t1", name="get_weather", input={"city": "SF"}),
+                ],
+                15,
+                "tool_use",
+            ),
+            UserMessage(content=[ToolResultBlock(tool_use_id="t1", content="60F")]),
+            *_model_call("m2", [TextBlock(text="It's 60F.")], 5, "end_turn"),
+            _result(result="It's 60F."),
+        ]
+    )
+    llm_responses = [r for r in rows if r["event_type"] == "LLM_RESPONSE"]
+    assert [_content(r)["response"] for r in llm_responses] == [
+        "text: 'Checking SF.' | call: get_weather",
+        "text: 'It's 60F.'",
+    ]
+    agent_response = next(r for r in rows if r["event_type"] == "AGENT_RESPONSE")
+    assert _content(agent_response)["response"] == "text: 'It's 60F.'"
+
+
 @pytest.fixture
 def fresh_writer(monkeypatch):
     monkeypatch.setattr(bq_analytics, "_writer", None)
@@ -742,7 +777,7 @@ def test_rows_still_queued_at_shutdown_are_reported(
     monkeypatch.setenv("BQ_ANALYTICS_DATASET_ID", "telemetry")
     release = threading.Event()
     client = client_cls.return_value
-    client.get_table.side_effect = lambda _: release.wait(5)
+    client.get_table.side_effect = lambda table_id, retry, timeout: release.wait(5)
 
     out = bq_analytics.writer()
     out.put({"event_id": "e-1"})
@@ -760,7 +795,7 @@ def test_rows_past_the_queue_bound_are_dropped_not_held(
     monkeypatch.setattr(uploader, "_MAX_QUEUED_ROWS", 2)
     release = threading.Event()
     client = client_cls.return_value
-    client.get_table.side_effect = lambda _: release.wait(5)
+    client.get_table.side_effect = lambda table_id, retry, timeout: release.wait(5)
     client.insert_rows_json.return_value = []
 
     out = bq_analytics.writer()
@@ -781,7 +816,7 @@ def test_a_batch_is_split_under_the_request_size_limit(
     monkeypatch.setenv("BQ_ANALYTICS_DATASET_ID", "telemetry")
     release = threading.Event()
     client = client_cls.return_value
-    client.get_table.side_effect = lambda _: release.wait(5)
+    client.get_table.side_effect = lambda table_id, retry, timeout: release.wait(5)
     client.insert_rows_json.return_value = []
 
     out = bq_analytics.writer()
@@ -926,3 +961,274 @@ def test_missing_credentials_turn_analytics_off(fresh_writer, monkeypatch):
     ):
         assert bq_analytics.writer() is None
         assert bq_analytics.writer() is None  # not retried every turn
+
+
+@patch("google.cloud.bigquery.Client")
+def test_view_creation_bounds_concurrent_requests(
+    client_cls, fresh_writer, monkeypatch
+):
+    monkeypatch.setenv("BQ_ANALYTICS_DATASET_ID", "telemetry")
+    client = client_cls.return_value
+    client.list_tables.return_value = []
+    lock = threading.Lock()
+    in_flight = 0
+    peak = 0
+
+    def create(table, retry, timeout):
+        nonlocal in_flight, peak
+        with lock:
+            in_flight += 1
+            peak = max(peak, in_flight)
+        time.sleep(0.02)
+        with lock:
+            in_flight -= 1
+        return table
+
+    client.create_table.side_effect = create
+
+    assert bq_analytics.writer().flush(5)
+
+    assert len(client.create_table.call_args_list) == len(agent_events.EVENT_VIEW_DEFS)
+    assert 1 < peak <= 4
+    for call in (
+        client.get_table.call_args.kwargs,
+        client.list_tables.call_args.kwargs,
+        client.create_table.call_args_list[0].kwargs,
+    ):
+        assert 0 < call["timeout"] <= 30
+        assert 0 < call["retry"].timeout <= 30
+
+
+@pytest.mark.parametrize(("failures", "warns"), [(1, False), (2, True)])
+@patch("google.cloud.bigquery.Client")
+def test_view_creation_retries_transient_ssl_eof(
+    client_cls, fresh_writer, monkeypatch, caplog, failures, warns
+):
+    monkeypatch.setenv("BQ_ANALYTICS_DATASET_ID", "telemetry")
+    client = client_cls.return_value
+    client.list_tables.return_value = []
+    remaining = failures
+
+    def create(table, retry, timeout):
+        nonlocal remaining
+        if table.table_id == "v_agent_completed" and remaining > 0:
+            remaining -= 1
+            raise SSLError("UNEXPECTED_EOF_WHILE_READING")
+        return table
+
+    client.create_table.side_effect = create
+
+    with caplog.at_level("WARNING"):
+        assert bq_analytics.writer().flush(5)
+
+    warnings = [
+        r.getMessage() for r in caplog.records if "v_agent_completed" in r.getMessage()
+    ]
+    assert bool(warnings) is warns
+    if not warns:
+        created = {c.args[0].table_id for c in client.create_table.call_args_list}
+        assert len(created) == len(agent_events.EVENT_VIEW_DEFS)
+
+
+@patch("google.cloud.bigquery.Client")
+def test_view_creation_conflict_after_ssl_retry_updates_view(
+    client_cls, fresh_writer, monkeypatch, caplog
+):
+    monkeypatch.setenv("BQ_ANALYTICS_DATASET_ID", "telemetry")
+    client = client_cls.return_value
+    client.list_tables.return_value = []
+    attempts = 0
+
+    def create(table, retry, timeout):
+        nonlocal attempts
+        if table.table_id == "v_agent_completed":
+            attempts += 1
+            if attempts == 1:
+                raise SSLError("UNEXPECTED_EOF_WHILE_READING")
+            raise Conflict("Already Exists")
+        return table
+
+    client.create_table.side_effect = create
+
+    with caplog.at_level("WARNING"):
+        assert bq_analytics.writer().flush(5)
+
+    assert not caplog.records
+    updated = [c.args[0].table_id for c in client.update_table.call_args_list]
+    assert updated == ["v_agent_completed"]
+
+
+@patch("google.cloud.bigquery.Client")
+def test_disabled_telemetry_keeps_bq_analytics_running(
+    client_cls, fresh_writer, monkeypatch
+):
+    monkeypatch.setenv("BQ_ANALYTICS_DATASET_ID", "telemetry")
+    monkeypatch.setenv("GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY", "false")
+    client_cls.return_value.insert_rows_json.return_value = []
+
+    parser = TurnParser(agent_name())
+    recorder = bq_analytics.start_turn(
+        "hi",
+        ClaudeAgentOptions(model="claude-haiku-4-5"),
+        "conv-1",
+        "conv-1",
+        None,
+        parser.agent_name,
+        instruction="Be brief.",
+    )
+    assert recorder is not None
+    _play(parser, recorder, _tool_turn("mcp__weather__get_weather"))
+    assert bq_analytics.writer().flush(5)
+
+    rows = [
+        r
+        for c in client_cls.return_value.insert_rows_json.call_args_list
+        for r in c.args[1]
+    ]
+    assert _types(rows) == ADK_TOOL_TURN
+
+
+@patch("google.cloud.bigquery.Client")
+@pytest.mark.parametrize("mode", [None, "NO_CONTENT", "EVENT_ONLY", "SPAN_ONLY"])
+def test_rows_have_message_payloads_in_every_capture_mode(
+    client_cls, fresh_writer, monkeypatch, mode
+):
+    # As ADK's BigQuery plugin: the capture mode is for spans and log events.
+    monkeypatch.setenv("BQ_ANALYTICS_DATASET_ID", "telemetry")
+    if mode is None:
+        monkeypatch.delenv(
+            "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", raising=False
+        )
+    else:
+        monkeypatch.setenv("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", mode)
+    client_cls.return_value.insert_rows_json.return_value = []
+
+    parser = TurnParser(agent_name())
+    recorder = bq_analytics.start_turn(
+        "Weather in SF?",
+        ClaudeAgentOptions(model="claude-haiku-4-5", system_prompt="Be brief."),
+        "conv-1",
+        "conv-1",
+        "alice",
+        parser.agent_name,
+        instruction="Be brief.",
+    )
+    assert recorder is not None
+    _play(parser, recorder, _tool_turn("mcp__weather__get_weather"))
+    assert bq_analytics.writer().flush(5)
+
+    rows = [
+        r
+        for c in client_cls.return_value.insert_rows_json.call_args_list
+        for r in c.args[1]
+    ]
+    by_type = {r["event_type"]: r for r in rows}
+    assert _content(by_type["USER_MESSAGE_RECEIVED"]) == {
+        "text_summary": "Weather in SF?"
+    }
+    assert _content(by_type["AGENT_RESPONSE"]) == {"response": "text: 'It's foggy.'"}
+    assert _content(by_type["TOOL_STARTING"])["args"] == {"city": "SF"}
+    assert _content(by_type["TOOL_COMPLETED"])["result"] == "60F"
+
+
+@patch("google.cloud.bigquery.Client")
+def test_llm_request_rows_list_the_tools_of_their_agent(
+    client_cls, fresh_writer, monkeypatch
+):
+    @tool("get_weather", "Get the current weather for a city.", {"city": str})
+    async def get_weather(args):
+        return {"content": [{"type": "text", "text": f"sunny in {args['city']}"}]}
+
+    monkeypatch.setenv("BQ_ANALYTICS_DATASET_ID", "telemetry")
+    client_cls.return_value.insert_rows_json.return_value = []
+
+    server = create_sdk_mcp_server(name="weather", tools=[get_weather])
+    options = ClaudeAgentOptions(
+        mcp_servers={"weather": server},
+        tools=[],
+        allowed_tools=["mcp__weather__get_weather", "mcp__remote__ask"],
+        agents={
+            "researcher": AgentDefinition(
+                description="Researches topics.",
+                prompt="Research carefully.",
+                tools=["WebSearch"],
+            ),
+            "helper": AgentDefinition(description="Helps.", prompt="Help."),
+        },
+    )
+    parser = TurnParser("weather_agent")
+    recorder = bq_analytics.start_turn(
+        "Weather in SF?",
+        options,
+        "conv-1",
+        "conv-1",
+        None,
+        parser.agent_name,
+        instruction="Use get_weather.",
+    )
+    assert recorder is not None
+    subagent_turn = [
+        *_model_call(
+            "m1",
+            [
+                ToolUseBlock(
+                    id="sub-1",
+                    name="Agent",
+                    input={"subagent_type": "researcher", "prompt": "Check SF"},
+                ),
+                ToolUseBlock(
+                    id="sub-2",
+                    name="Agent",
+                    input={"subagent_type": "helper", "prompt": "Assist"},
+                ),
+            ],
+            5,
+            "tool_use",
+        ),
+        AssistantMessage(
+            content=[TextBlock(text="Researched.")],
+            model="claude-haiku-4-5",
+            message_id="s1",
+            parent_tool_use_id="sub-1",
+            usage={"input_tokens": 10, "output_tokens": 2},
+        ),
+        AssistantMessage(
+            content=[TextBlock(text="Helped.")],
+            model="claude-haiku-4-5",
+            message_id="s2",
+            parent_tool_use_id="sub-2",
+            usage={"input_tokens": 10, "output_tokens": 2},
+        ),
+        UserMessage(
+            content=[
+                ToolResultBlock(tool_use_id="sub-1", content="done"),
+                ToolResultBlock(tool_use_id="sub-2", content="done"),
+            ]
+        ),
+        *_model_call("m2", [TextBlock(text="All done.")], 5, "end_turn"),
+        _result(result="All done."),
+    ]
+    _play(parser, recorder, subagent_turn)
+    assert bq_analytics.writer().flush(5)
+
+    rows = [
+        r
+        for c in client_cls.return_value.insert_rows_json.call_args_list
+        for r in c.args[1]
+    ]
+    llm_requests = {
+        r["agent"]: json.loads(r["attributes"])["tools"]
+        for r in rows
+        if r["event_type"] == "LLM_REQUEST"
+    }
+    assert [t["name"] for t in llm_requests["weather_agent"]] == [
+        "mcp__weather__get_weather",
+        "mcp__remote__ask",
+    ]
+    assert llm_requests["weather_agent"][0]["description"] == (
+        "Get the current weather for a city."
+    )
+    assert "city" in llm_requests["weather_agent"][0]["parameters"]["properties"]
+    # Each sub-agent's rows list its own tools.
+    assert [t["name"] for t in llm_requests["researcher"]] == ["WebSearch"]
+    assert llm_requests["helper"] == llm_requests["weather_agent"]

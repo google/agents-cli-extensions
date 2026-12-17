@@ -25,6 +25,16 @@ An extension overrides or adds `agents-cli` commands, so the agent development l
 | [Claude](core/claude/README.md) | Run Claude Agent SDK agents through the `agents-cli` lifecycle. | Experimental |
 | [LangChain](core/langchain/README.md) | Run LangChain agents, LangGraph graphs, and Deep Agents through the `agents-cli` lifecycle. | Experimental |
 
+## How it works
+
+<div align="center">
+  <a href="https://youtu.be/sxV65DC2gdY">
+    <img src="https://img.youtube.com/vi/sxV65DC2gdY/maxresdefault.jpg" alt="Agents CLI extensions walkthrough video" width="100%" />
+  </a>
+</div>
+
+Read the [companion Google Cloud Blog walkthrough](https://cloud.google.com/blog/topics/developers-practitioners/run-langgraph-claude-agent-sdk-agents-with-agents-cli) for an end-to-end guide covering LangGraph, Claude Agent SDK, PyPI SHA-256 pinning, and a custom pre-deploy policy hook.
+
 ## Prerequisites
 
 Extensions run on top of `agents-cli`, so install it first. Check [Agents CLI](https://github.com/google/agents-cli) for installation steps.
@@ -35,10 +45,10 @@ Each extension's README, linked from the [table above](#available-extensions), e
 
 ### Installing from PyPI
 
-Every release is also published to PyPI as [`agents-cli-extensions`](https://pypi.org/project/agents-cli-extensions/). The package holds the same `core/` folders as the repo, so a PyPI reference selects an extension by the same path as a GitHub one:
+Every release is also published to PyPI as [`google-agents-cli-extensions`](https://pypi.org/project/google-agents-cli-extensions/). The package holds the same `core/` folders as the repo, so a PyPI reference selects an extension by the same path as a GitHub one:
 
 ```bash
-agents-cli extension add 'pypi@agents-cli-extensions==<version>#core/langchain/template'
+agents-cli extension add 'pypi@google-agents-cli-extensions==<version>#core/langchain/template'
 ```
 
 Agents CLI pins the wheel's sha256 and reads it without running any package code. The wheel comes from PyPI, or from your package index if `UV_DEFAULT_INDEX`, `UV_INDEX_URL` or `PIP_INDEX_URL` is set. This requires an `agents-cli` release later than v1.13.0. The package isn't meant to be installed with `pip`.

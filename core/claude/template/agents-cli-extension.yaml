@@ -19,7 +19,7 @@ name: claude
 description: Run Claude Agent SDK agents through the agents-cli lifecycle.
 
 requires:
-  agents_cli: ">=1.14,<2"
+  agents_cli: ">=1.14,<=2.0.0,!=2.0.0"
 
 commands:
   override:

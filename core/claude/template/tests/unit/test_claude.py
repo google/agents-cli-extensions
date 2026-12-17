@@ -185,9 +185,19 @@ class TestRunTurn:
         # Read to the end, so analytics still get the result's cost and turns.
         assert seen == _TOOL_TURN
 
-    @pytest.mark.parametrize("capture", [None, "true"])
-    def test_a_denied_call_is_logged_with_its_arguments_only_on_capture(
-        self, monkeypatch, caplog, capture
+    @pytest.mark.parametrize(
+        ("capture", "logs_args"),
+        [
+            (None, False),
+            ("NO_CONTENT", False),
+            ("SPAN_ONLY", False),
+            ("true", False),
+            ("EVENT_ONLY", True),
+            ("SPAN_AND_EVENT", True),
+        ],
+    )
+    def test_a_denied_call_is_logged_with_its_arguments_only_on_event_capture(
+        self, monkeypatch, caplog, capture, logs_args
     ):
         if capture:
             monkeypatch.setenv(
@@ -210,7 +220,7 @@ class TestRunTurn:
             r.getMessage() for r in caplog.records if "denied" in r.getMessage()
         ]
         assert "Bash" in warning
-        assert ("ls ~" in warning) == bool(capture)
+        assert ("ls ~" in warning) is logs_args
 
     def test_an_error_result_closes_the_sdk_stream(self):
         closed = []

@@ -260,7 +260,7 @@ def _uploaded(path: str) -> object:
     "capture, memories, system_prompt, expected",
     [
         pytest.param(
-            "true",
+            "SPAN_ONLY",
             _MEMORIES,
             "Be brief.",
             {
@@ -268,10 +268,23 @@ def _uploaded(path: str) -> object:
                     {"type": "text", "content": f"Be brief.\n\n{_PAST}"}
                 ]
             },
-            id="capture_on",
+            id="span_only",
         ),
+        pytest.param(
+            "SPAN_AND_EVENT",
+            _MEMORIES,
+            "Be brief.",
+            {
+                "ClaudeAgentSDK.query": [
+                    {"type": "text", "content": f"Be brief.\n\n{_PAST}"}
+                ]
+            },
+            id="span_and_event",
+        ),
+        pytest.param("EVENT_ONLY", _MEMORIES, "Be brief.", {}, id="event_only"),
+        pytest.param("true", _MEMORIES, "Be brief.", {}, id="invalid_boolean"),
         pytest.param(None, _MEMORIES, "Be brief.", {}, id="capture_off"),
-        pytest.param("true", [], None, {}, id="no_system_prompt"),
+        pytest.param("SPAN_ONLY", [], None, {}, id="no_system_prompt"),
     ],
 )
 @pytest.mark.usefixtures("memory_on")

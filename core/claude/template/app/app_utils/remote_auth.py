@@ -144,7 +144,6 @@ class PinnedHeaders(httpx.Auth):
         self, request: httpx.Request
     ) -> Generator[httpx.Request, httpx.Response]:
         if origin(request.url) == self._origin:
-            # No traceparent: the remote agent records its own trace.
             request.headers.update(self._headers)
         yield request
 

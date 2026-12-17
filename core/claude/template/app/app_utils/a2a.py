@@ -48,9 +48,10 @@ from app.app_utils.claude import stream_turn
 from app.app_utils.replies import TurnReply, record, starts_block, text_delta
 from app.app_utils.telemetry.config import on_agent_runtime
 
-# Matches the `agents-cli run --mode a2a --app-name` default.
-_A2A_NAME = os.environ.get("A2A_NAME", "app")
-_A2A_RPC_PATH = f"/a2a/{_A2A_NAME}"
+# The {app_name} the agent is served under: /a2a/{app_name} and the REST API's
+# /apps/{app_name}. Matches the `agents-cli run --app-name` default.
+APP_NAME = os.environ.get("A2A_NAME", "app")
+_A2A_RPC_PATH = f"/a2a/{APP_NAME}"
 
 
 def add_a2a_routes(app: FastAPI) -> None:
@@ -63,9 +64,12 @@ def add_a2a_routes(app: FastAPI) -> None:
     )
     add_a2a_routes_to_fastapi(
         app,
-        agent_card_routes=create_agent_card_routes(
-            agent_card, card_url=f"{_A2A_RPC_PATH}{AGENT_CARD_WELL_KNOWN_PATH}"
-        ),
+        agent_card_routes=[
+            *create_agent_card_routes(
+                agent_card, card_url=f"{_A2A_RPC_PATH}{AGENT_CARD_WELL_KNOWN_PATH}"
+            ),
+            *create_agent_card_routes(agent_card, card_url=AGENT_CARD_WELL_KNOWN_PATH),
+        ],
         jsonrpc_routes=create_jsonrpc_routes(
             request_handler, rpc_url=_A2A_RPC_PATH, enable_v0_3_compat=True
         ),
@@ -187,7 +191,7 @@ def _final_reply(reply: TurnReply, answer: str, structured: bool) -> str:
 def _agent_card() -> AgentCard:
     rpc_url = f"{advertised_base_url()}{_A2A_RPC_PATH}"
     return AgentCard(
-        name=_A2A_NAME,
+        name=APP_NAME,
         description="A Claude Agent SDK agent served over the A2A protocol.",
         supported_interfaces=[
             AgentInterface(

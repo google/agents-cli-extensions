@@ -39,6 +39,7 @@ from a2a.types import (
 )
 from a2a.utils.constants import TransportProtocol
 from claude_agent_sdk import McpSdkServerConfig, create_sdk_mcp_server, tool
+from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
 from app.app_utils.conversation import current_conversation
 from app.app_utils.remote_auth import (
@@ -237,8 +238,11 @@ class _RemoteAgent:
 
     async def _request_headers(self) -> dict[str, str]:
         headers = dict(self._headers)
-        if self._send_token and "authorization" not in {k.lower() for k in headers}:
+        lower = {k.lower() for k in headers}
+        if self._send_token and "authorization" not in lower:
             headers["Authorization"] = f"Bearer {await self._token()}"
+        if "traceparent" not in lower:
+            TraceContextTextMapPropagator().inject(headers)
         return headers
 
     async def _token(self) -> str:

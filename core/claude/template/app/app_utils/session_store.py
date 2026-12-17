@@ -23,6 +23,7 @@ import asyncio
 import json
 import os
 import re
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import asyncpg
@@ -34,11 +35,34 @@ _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 # Per instance; Cloud SQL's connection limit is shared by all instances.
 POOL_SIZE = 5
 
+# The sessions of the REST API and the events of their turns. An event is a row
+# with the list '' and a null item.
+_REST_SCHEMA = """
+CREATE TABLE IF NOT EXISTS agent_sessions (
+  id          text        PRIMARY KEY,
+  app         text        NOT NULL,
+  user_id     text        NOT NULL,
+  state       jsonb       NOT NULL DEFAULT '{}',
+  create_time timestamptz NOT NULL DEFAULT now(),
+  update_time timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS agent_sessions_app_user ON agent_sessions (app, user_id);
+CREATE TABLE IF NOT EXISTS agent_session_items (
+  session_id text   NOT NULL REFERENCES agent_sessions (id) ON DELETE CASCADE,
+  list       text   NOT NULL,
+  seq        bigserial,
+  item       jsonb  NOT NULL,
+  adk_view   jsonb,
+  PRIMARY KEY (session_id, seq)
+);
+"""
+
 
 class PostgresSessionStore:
     """A `SessionStore` over a Postgres table, created on first use.
 
-    One row per transcript entry; the main transcript has `subpath = ''`.
+    One row per transcript entry; the main transcript has `subpath = ''`. Its
+    database also holds the REST API's sessions (see `PostgresRestSessions`).
     """
 
     def __init__(
@@ -108,6 +132,10 @@ class PostgresSessionStore:
                     )
                     """
                 )
+                await conn.execute(
+                    "SELECT pg_advisory_xact_lock(hashtext('agent_sessions'))"
+                )
+                await conn.execute(_REST_SCHEMA)
             self._pool, self._pool_loop = pool, loop
             return pool
 
@@ -172,3 +200,171 @@ class PostgresSessionStore:
             key["session_id"],
             key.get("subpath") or "",
         )
+
+
+class PostgresRestSessions:
+    """The sessions of the REST API, in the database of a `PostgresSessionStore`.
+
+    A session is a dict in the shape of `agent_platform_sessions.session_json`.
+    A session id is unique in the database, whatever its user.
+    """
+
+    def __init__(self, store: PostgresSessionStore, agent: str) -> None:
+        """`agent` is the name the sessions are stored under and report."""
+        self._store = store
+        self._agent = agent
+
+    async def create(
+        self, user_id: str, session_id: str, state: Mapping[str, Any]
+    ) -> dict[str, Any] | None:
+        """Creates the session, or returns None if a session has the id."""
+        pool = await self._store._get_pool()
+        row = await pool.fetchrow(
+            """
+            INSERT INTO agent_sessions (id, app, user_id, state)
+            VALUES ($1, $2, $3, $4)
+            ON CONFLICT (id) DO NOTHING
+            RETURNING state, EXTRACT(EPOCH FROM update_time)::float8 AS updated
+            """,
+            session_id,
+            self._agent,
+            user_id,
+            json.dumps(state),
+        )
+        if row is None:
+            return None
+        return self._session(session_id, user_id, row["state"], row["updated"], [])
+
+    async def get(self, user_id: str, session_id: str) -> dict[str, Any] | None:
+        """The user's session with its events, or None if the user has none such."""
+        pool = await self._store._get_pool()
+        # One statement, so a delete can't land between the session and its events.
+        row = await pool.fetchrow(
+            """
+            SELECT s.state, EXTRACT(EPOCH FROM s.update_time)::float8 AS updated,
+              ARRAY(
+                SELECT i.adk_view FROM agent_session_items i
+                WHERE i.session_id = s.id AND i.adk_view IS NOT NULL
+                ORDER BY i.seq
+              ) AS views
+            FROM agent_sessions s
+            WHERE s.id = $1 AND s.app = $2 AND s.user_id = $3
+            """,
+            session_id,
+            self._agent,
+            user_id,
+        )
+        if row is None:
+            return None
+        views = [json.loads(view) for view in row["views"]]
+        return self._session(session_id, user_id, row["state"], row["updated"], views)
+
+    async def exists(self, user_id: str, session_id: str) -> bool:
+        """Whether the user has the session."""
+        pool = await self._store._get_pool()
+        return await pool.fetchval(
+            """
+            SELECT EXISTS (
+              SELECT 1 FROM agent_sessions WHERE id = $1 AND app = $2 AND user_id = $3
+            )
+            """,
+            session_id,
+            self._agent,
+            user_id,
+        )
+
+    async def list_sessions(self, user_id: str) -> list[dict[str, Any]]:
+        """The user's sessions, without their events."""
+        pool = await self._store._get_pool()
+        rows = await pool.fetch(
+            """
+            SELECT id, state, EXTRACT(EPOCH FROM update_time)::float8 AS updated
+            FROM agent_sessions WHERE app = $1 AND user_id = $2
+            ORDER BY create_time, id
+            """,
+            self._agent,
+            user_id,
+        )
+        return [
+            self._session(row["id"], user_id, row["state"], row["updated"], [])
+            for row in rows
+        ]
+
+    async def delete(self, user_id: str, session_id: str) -> None:
+        """Deletes the user's session and its events, if there is one."""
+        pool = await self._store._get_pool()
+        await pool.execute(
+            "DELETE FROM agent_sessions WHERE id = $1 AND app = $2 AND user_id = $3",
+            session_id,
+            self._agent,
+            user_id,
+        )
+
+    async def update_state(
+        self, user_id: str, session_id: str, delta: Mapping[str, Any]
+    ) -> bool:
+        """Merges `delta` into the state of the user's session, if there is one.
+
+        Returns whether the user has the session.
+        """
+        pool = await self._store._get_pool()
+        updated = await pool.fetchval(
+            """
+            UPDATE agent_sessions SET state = state || $4::jsonb, update_time = now()
+            WHERE id = $1 AND app = $2 AND user_id = $3
+            RETURNING id
+            """,
+            session_id,
+            self._agent,
+            user_id,
+            json.dumps(delta),
+        )
+        return updated is not None
+
+    async def append_views(
+        self, user_id: str, session_id: str, views: Sequence[Mapping[str, Any]]
+    ) -> None:
+        """Appends the events of a turn to the user's session, if there is one."""
+        if not views:
+            return
+        pool = await self._store._get_pool()
+        async with pool.acquire() as conn, conn.transaction():
+            session = await conn.fetchval(
+                """
+                UPDATE agent_sessions SET update_time = now()
+                WHERE id = $1 AND app = $2 AND user_id = $3
+                RETURNING id
+                """,
+                session_id,
+                self._agent,
+                user_id,
+            )
+            if session is None:
+                return
+            await conn.execute(
+                """
+                INSERT INTO agent_session_items (session_id, list, item, adk_view)
+                SELECT $1, '', 'null'::jsonb, view
+                FROM unnest($2::jsonb[]) WITH ORDINALITY AS t(view, ord)
+                ORDER BY ord
+                """,
+                session_id,
+                [json.dumps(view) for view in views],
+            )
+
+    def _session(
+        self,
+        session_id: str,
+        user_id: str,
+        state: str,
+        updated: float,
+        views: Sequence[Mapping[str, Any]],
+    ) -> dict[str, Any]:
+        return {
+            "id": session_id,
+            "app_name": self._agent,
+            "user_id": user_id,
+            "state": json.loads(state),
+            "events": [dict(view) for view in views],
+            "last_update_time": updated,
+        }

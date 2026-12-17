@@ -27,7 +27,7 @@ The model runs on Claude on Gemini platform and must be enabled in Model Garden.
 | `adk web`, `agents-cli playground` | Unavailable (no SDK dev UI). Use `agents-cli run`, or `uv run uvicorn app.fast_api_app:app --port 8080` |
 | ADK runner behind `agents-cli run` | `agents-cli run` runs `root_agent` in process |
 | `agents-cli eval dataset synthesize`, `eval optimize` | Unavailable: both drive the agent through ADK. The command says so and exits |
-| `agents-cli eval generate --url` (traces from a served agent) | Unavailable: the server speaks A2A, not ADK's `/run_sse`. `eval generate` runs `root_agent` in process; the command refuses `--url` |
+| `agents-cli eval generate --url` (traces from a served agent) | Unavailable: `eval generate` runs `root_agent` in process; the command refuses `--url` |
 | ADK sessions | Claude sessions, one per A2A conversation; pick `--session-type` (`agent_platform_sessions`, `cloud_sql`, or `in_memory`, rendered into `app/app_utils/settings.py`). `agent_platform_sessions` needs no extra infra; `cloud_sql` uses Terraform on `cloud_run` or manual PSC-I + connector setup on `agent_runtime` (`references/claude.md`) |
 
 ## The contract
@@ -81,8 +81,10 @@ Prefix any command with `AGENTS_CLI_DISABLE_OVERRIDES=1` to reach the built-in i
 
 ## Serving
 
-A2A: JSON-RPC at `POST /a2a/app`, card at `/a2a/app/.well-known/agent-card.json`,
-health at `/health`; over A2A, text streams as it is generated. On Agent Runtime, also
+A2A: JSON-RPC at `POST /a2a/app`, card at `/a2a/app/.well-known/agent-card.json` and
+`/.well-known/agent-card.json`, health at `/health`; over A2A, text streams as it is generated. Also the REST API of
+ADK's `api_server` (`/run_sse`, `/apps/app/users/{user_id}/sessions`), which
+`agents-cli run --url <server> --mode adk` uses. On Agent Runtime, also
 `:query` and `:streamQuery` (sessions and turns), which `agents-cli run --mode adk`,
 the Console playground and an ingress Agent Gateway use. See `references/claude.md` for sessions, telemetry
 and deployment.
@@ -94,8 +96,8 @@ and deployment.
 - Using a model id that is not enabled on Gemini platform for the project.
 - Reaching for `eval dataset synthesize` or `eval optimize`: they need ADK.
   Write cases into `tests/eval/datasets/` and use `eval generate` + `eval grade`.
-- Expecting `/run_sse` or ADK's REST session routes; this server serves A2A and
-  Agent Runtime's `:query` / `:streamQuery`.
+- Expecting `/run_live`, or a session created with `events` (earlier turns): the REST
+  API serves neither (`references/claude.md`).
 
 ## References
 

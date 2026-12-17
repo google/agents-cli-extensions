@@ -31,6 +31,7 @@ from opentelemetry import trace
 from app.app_utils.bq_analytics.redaction import sanitize
 from app.app_utils.bq_analytics.uploader import Writer
 from app.app_utils.replies import result_error
+from app.app_utils.tool_declarations import ToolDeclaration
 from app.app_utils.turn_events import (
     SUBAGENT_TOOLS,
     Compaction,
@@ -67,9 +68,13 @@ class AgentEventsRecorder:
         instruction: Any,
         remote_agents: dict[str, str] | None = None,
         local_servers: set[str] | None = None,
+        tools: Sequence[ToolDeclaration] = (),
+        subagent_tools: Callable[[str], Sequence[ToolDeclaration]] | None = None,
     ) -> None:
         self._out = out
         self._agent_name = agent_name
+        self._tool_declarations = list(tools)
+        self._subagent_tools = subagent_tools
         self.agent = agent_name(None)
         self.session_id = session_id
         self.user_id = user_id
@@ -179,23 +184,32 @@ class AgentEventsRecorder:
             content: dict[str, Any] = {"prompt": self.inputs}
             if self.system_prompt:
                 content["system_prompt"] = self.system_prompt
+            attributes: dict[str, Any] = {"model": self.model, "synthesized": True}
+            if self._tool_declarations:
+                attributes["tools"] = self._tool_declarations
             self._emit(
                 "LLM_REQUEST",
                 span,
                 self.agent_span,
                 content=content,
-                attributes={"model": self.model, "synthesized": True},
+                attributes=attributes,
             )
             self.inputs = []
             return
         sub = self.subagents[event.agent]
+        sub_name = self._agent_name(event.agent)
+        sub_attributes: dict[str, Any] = {"synthesized": True}
+        if self._subagent_tools is not None:
+            sub_tools = self._subagent_tools(sub_name)
+            if sub_tools:
+                sub_attributes["tools"] = list(sub_tools)
         self._emit(
             "LLM_REQUEST",
             span,
             sub.span,
-            agent=self._agent_name(event.agent),
+            agent=sub_name,
             content={"prompt": sub.inputs},
-            attributes={"synthesized": True},
+            attributes=sub_attributes,
         )
         sub.inputs = []
 
@@ -215,7 +229,7 @@ class AgentEventsRecorder:
             )
         if event.error:
             # The CLI puts the API's error text in the message's text blocks.
-            text = _response_text(event.blocks)
+            text = "\n".join(b.text for b in event.blocks if isinstance(b, TextBlock))
             self._emit(
                 "LLM_ERROR",
                 self.llm_spans.pop(event.agent),
@@ -381,7 +395,7 @@ class AgentEventsRecorder:
             self._close_failed(_error_detail(event.error, result), latency, stats)
             return
         if result is not None and result.result:
-            text, truncated = _clip(result.result)
+            text, truncated = _clip(f"text: '{result.result}'")
             self._emit(
                 "AGENT_RESPONSE",
                 self.agent_span,
@@ -551,12 +565,14 @@ def _prompt_tokens(usage: Mapping[str, Any]) -> int:
 
 
 def _response_text(blocks: Sequence[Any]) -> str:
-    """The model's text, or the tools it called when it wrote none."""
-    texts = [b.text for b in blocks if isinstance(b, TextBlock)]
-    if texts:
-        return "\n".join(texts)
-    calls = [b.name for b in blocks if isinstance(b, ToolUseBlock)]
-    return f"call: {', '.join(calls)}" if calls else ""
+    """Formats response blocks as ADK's BigQuery plugin does, without thoughts."""
+    parts: list[str] = []
+    for block in blocks:
+        if isinstance(block, TextBlock) and block.text:
+            parts.append(f"text: '{block.text}'")
+        elif isinstance(block, ToolUseBlock):
+            parts.append(f"call: {block.name}")
+    return " | ".join(parts)
 
 
 def _result_content(content: Any) -> Any:

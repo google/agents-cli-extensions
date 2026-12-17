@@ -136,10 +136,11 @@ transcripts stay on disk. On Agent Runtime, Cloud SQL needs the manual network a
 connector setup below; `:query` session management (`async_get/list/delete_session`) and
 the Console session view require `agent_platform_sessions`.
 
-An agent can pass its own `session_store` in `root_agent`; it wins over `SESSION_TYPE`. If a
-write to the store still fails after the SDK's retries, the turn fails, and the store
-keeps the conversation without that turn: later turns, on any instance, resume as if it
-didn't happen, though its tool calls did run. Rows are never deleted: schedule a
+An agent can pass its own `session_store` in `root_agent`; for the transcripts, it wins
+over `SESSION_TYPE`. If a write to the store still fails after the SDK's retries, the
+turn fails, and the store keeps the conversation without that turn: later turns, on any
+instance, resume as if it didn't happen, though its tool calls did run. Rows are never
+deleted: schedule a
 `DELETE ... WHERE mtime < <cutoff ms>` if transcripts must expire.
 
 At most `CLAUDE_MAX_WORKSPACES` (default 100) conversation directories are kept per
@@ -225,8 +226,8 @@ sends to the agent), `app/app_utils/memory_bank.py` gives the agent memory of ea
 across conversations, as ADK's memory tools do:
 
 - Each turn, the user's memories that match the prompt are added to the system prompt.
-  BigQuery `LLM_REQUEST` rows and prompt logs show them; `AGENT_STARTING` shows only
-  the agent's own system prompt, as in ADK.
+  Prompt logs and BigQuery `LLM_REQUEST` rows show them;
+  `AGENT_STARTING` shows only the agent's own system prompt, as in ADK.
 - After a turn succeeds, its prompt and the main agent's text, tool calls and tool results
   (not its subagents') go to Memory Bank, which extracts memories from them.
 - The model can search the memories with `search_memory`, which `app/feature_tools.py`
@@ -263,7 +264,7 @@ the agent called no tool; grade those in a dataset without it.
 ## Serving (A2A protocol)
 
 - Entrypoint: `uvicorn app.fast_api_app:app`. JSON-RPC at `POST /a2a/app`; Agent Card at
-  `/a2a/app/.well-known/agent-card.json`.
+  `/a2a/app/.well-known/agent-card.json` and `/.well-known/agent-card.json`.
 - Keep the card's `description` and skill in `_agent_card()` (`app/app_utils/a2a.py`)
   describing what the agent does: callers read them to decide whether to call it.
 - A failed turn ends the A2A task as `failed` with the error text.
@@ -281,9 +282,51 @@ chooses: anyone allowed to query the engine can resume a conversation whose id a
 unknown session id creates it. Another user's session is not found. A failed turn ends
 with an event carrying `error_code` and `error_message`.
 
+The server also serves a REST API for sessions and turns, which
+`agents-cli run --url <server> --mode adk` uses. It has the routes and the response
+shapes of ADK's `api_server`, so tools written for an ADK agent work with this one. On
+Agent Runtime, every route is under the engine's `/api`.
+
+- `GET /list-apps` names the app (`app`) and, with `?detailed=true`, its agent.
+  `GET /apps/app/app-info` describes the agent, its sub-agents and their tools, with
+  their prompts. `GET /version` reports the version of the Claude Agent SDK.
+- `/apps/app/users/{user_id}/sessions` creates, lists, reads, updates (`PATCH` with a
+  `stateDelta`) and deletes sessions. With `SESSION_TYPE=agent_platform_sessions` they
+  are Agent Platform Sessions. With `cloud_sql` they are rows of the `agent_sessions`
+  and `agent_session_items` tables of the Cloud SQL database. Otherwise, and with
+  `cloud_sql` where no database is configured, they are kept in the server's memory, so
+  they end with the process and need one instance.
+- With `cloud_sql`, the sessions are the agent's: they are stored under `AGENT_NAME`, so
+  agents with different names can share a database, and renaming an agent hides its
+  sessions. A session id is unique across all users and agents of the database: leave
+  out `sessionId`, and the server creates a random id. Sessions do not expire: only
+  `DELETE` removes their rows.
+- `POST /run_sse` runs a turn in a session and streams its events. The session keeps
+  them, also when the client disconnects during the turn. A `:streamQuery` turn in the
+  same session adds its events too; an A2A turn does not.
+- `user_id` is the caller's choice, and the server does not check it: a caller who
+  knows a `user_id` can list, read, change and delete that user's sessions. Put
+  authentication in front of the server if callers must not act for each other.
+- Deleting a session with `in_memory` or `cloud_sql` leaves the transcript of its
+  conversation: a new session with the same id continues that conversation.
+- A session cannot be created with `events` (earlier turns): the request returns 400,
+  because the Claude Code CLI continues only a conversation that it ran itself.
+- A session has no artifacts: the artifact routes return empty lists and 404.
+- An ingress Agent Gateway governs `:query` and `:streamQuery` only. These routes, as
+  A2A, reach the server through the engine's `/api`, which the gateway does not see.
+- `INCLUDE_DEBUG_API=true` adds `GET /debug/trace/session/{session_id}` and
+  `GET /debug/trace/{event_id}` (also under `/dev/apps/app`), which return the last
+  5000 spans the server recorded. They show every session's spans to anyone who can
+  reach the server, so keep them off outside local debugging. An event of a model call
+  has a span only when content capture or the upload hook is on.
+- `/run_live` is not served. The events have no token usage or model version, and a
+  file in a message is left out.
+
 Query a served agent with `--url`:
 
 ```bash
+# A local server: uvicorn app.fast_api_app:app
+agents-cli run --url http://127.0.0.1:8000 --mode adk --app-name app "hello"
 agents-cli run --url https://<service-url> --mode a2a --app-name app "hello"
 # Agent Runtime: the engine's resource URL; the client finds the passthrough itself
 agents-cli run --url https://<location>-aiplatform.googleapis.com/v1/projects/<project>/locations/<location>/reasoningEngines/<id> --mode a2a "hello"
@@ -344,13 +387,20 @@ together.
 
 Settings (also read from `.env`):
 
-- `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true` records prompts, replies
-  and tool arguments and results in spans; they are redacted otherwise. It also records
-  the system prompt the model got, recalled memories included, on the turn span.
+- `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT` (`NO_CONTENT`, `SPAN_ONLY`,
+  `EVENT_ONLY`, `SPAN_AND_EVENT`; default `NO_CONTENT`, and unrecognized values such as
+  `true`/`false` warn and fall back to `NO_CONTENT`, as in ADK): `SPAN_ONLY` and
+  `SPAN_AND_EVENT` record prompts, replies, tool arguments/results and the system prompt
+  (recalled memories included) on spans; `EVENT_ONLY` and `SPAN_AND_EVENT` record inline
+  messages on `gen_ai.client.inference.operation.details` log events and denied-tool
+  warnings. Each model call's `chat <model>` span or log event then also has the
+  call's input and output messages and its tool definitions, with or without an upload
+  hook.
 - `OTEL_TRACES_SAMPLER=parentbased_traceidratio` and `OTEL_TRACES_SAMPLER_ARG=0.1`
   sample traces; every request is traced by default.
 - `OTEL_SERVICE_NAME` sets the service name (`infra` sets it to the project name).
-- `GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY=false` turns Cloud export off.
+- `GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY=false` turns Cloud export and
+  completion-hook uploads off.
 - Setting `CLAUDE_CODE_ENABLE_TELEMETRY`, `OTEL_TRACES_EXPORTER` or
   `OTEL_EXPORTER_OTLP_(TRACES_)ENDPOINT` leaves the CLI's telemetry to you. Never use
   the `console` exporter: it writes into the SDK's message stream.
@@ -369,8 +419,9 @@ Metrics, as `prometheus.googleapis.com/<name>/histogram`: `gen_ai.invoke_workflo
 The `infra single-project` Terraform sets
 `OTEL_INSTRUMENTATION_GENAI_COMPLETION_HOOK=upload` and
 `OTEL_INSTRUMENTATION_GENAI_UPLOAD_BASE_PATH` on the deployed agent, and
-`app/app_utils/completions.py` uploads each model call's inputs, outputs and system
-prompt as JSONL there, in full whatever the capture setting says. The `completions`
+`app/app_utils/completions.py` uploads each model call's inputs, outputs, system
+prompt and tool definitions as JSONL there, in full whatever the capture setting says (set
+`OTEL_INSTRUMENTATION_GENAI_COMPLETION_HOOK=none` or unset it to turn uploads off). The `completions`
 table in the `<project>_telemetry` dataset reads them. A model call's inputs are the turn
 so far, without earlier turns. On Agent Runtime the agent's identity needs write access
 to the bucket, which a project Editor's `infra` run can't grant (uploads then fail with
@@ -389,11 +440,16 @@ dataset and grants write access, which a bare `agents-cli deploy` does not.
   (`LOCAL`, `MCP`, `SUB_AGENT`, `A2A`). `INVOCATION_*` rows carry `session_cost_usd`,
   the session's cost so far (don't sum it across turns).
 - `session_id` is the A2A `context_id`; `trace_id` joins rows to Cloud Trace.
-- `LLM_REQUEST` holds only the inputs new since the last call.
-- Prompts, replies and tool arguments and results are logged up to 500 KB per field,
-  whatever the span capture setting says. Credentials are redacted: values under keys
-  such as `password`, `token`, `api_key` or `authorization`, and `key=value` pairs,
-  `Authorization` headers and `Bearer`/`Basic` tokens in text.
+- `LLM_REQUEST` holds only the inputs new since the last call. Its `attributes.tools`
+  lists the tools of the agent or sub-agent: in-process tools with their descriptions
+  and schemas, built-in tools and `mcp__<server>__<tool>` entries of `allowed_tools` by
+  name.
+- Prompts, replies, instructions, thinking and tool arguments and results are logged up
+  to 500 KB per field, whatever `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT`
+  says, as ADK's plugin does: that setting is for spans and log events. Credentials are
+  redacted: values under keys such as `password`, `token`, `api_key` or
+  `authorization`, and `key=value` pairs, `Authorization` headers and `Bearer`/`Basic`
+  tokens in text.
 - Writes never fail a turn; failures are logged. Uncomment `BQ_ANALYTICS_DATASET_ID` in
   `.env` to log local runs.
 

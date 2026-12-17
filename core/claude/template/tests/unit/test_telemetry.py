@@ -391,6 +391,7 @@ def test_cli_exports_to_the_forwarder_without_content(setup, monkeypatch):
     assert env["OTEL_EXPORTER_OTLP_PROTOCOL"] == "http/protobuf"
     assert env["OTEL_TRACES_EXPORTER"] == "otlp"
     assert env["CLAUDE_CODE_ENHANCED_TELEMETRY_BETA"] == "1"
+    assert env["CLAUDE_CODE_PROPAGATE_TRACEPARENT"] == "1"
     assert env["OTEL_METRICS_EXPORTER"] == env["OTEL_LOGS_EXPORTER"] == "none"
     assert env["OTEL_RESOURCE_ATTRIBUTES"] == "team=agents,gcp.project_id=my-project"
     assert "OTEL_LOG_USER_PROMPTS" not in env
@@ -418,12 +419,24 @@ def test_on_agent_runtime_cli_spans_name_the_engine(setup, monkeypatch):
     )
 
 
-def test_capture_on_logs_cli_content(setup, monkeypatch):
-    monkeypatch.setenv("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "true")
+@pytest.mark.parametrize(
+    ("mode", "captures_cli_spans"),
+    [
+        ("SPAN_ONLY", True),
+        ("SPAN_AND_EVENT", True),
+        ("EVENT_ONLY", False),
+        ("NO_CONTENT", False),
+        ("true", False),
+    ],
+)
+def test_capture_mode_controls_cli_span_content(
+    setup, monkeypatch, mode, captures_cli_spans
+):
+    monkeypatch.setenv("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", mode)
     setup()
     env = telemetry.cli_telemetry_env()
-    assert env["OTEL_LOG_USER_PROMPTS"] == "1"
-    assert env["OTEL_LOG_TOOL_DETAILS"] == "1"
+    assert ("OTEL_LOG_USER_PROMPTS" in env) is captures_cli_spans
+    assert ("OTEL_LOG_TOOL_DETAILS" in env) is captures_cli_spans
     # The ADC project when GOOGLE_CLOUD_PROJECT is unset.
     assert env["OTEL_RESOURCE_ATTRIBUTES"] == "gcp.project_id=adc-project"
 
@@ -691,11 +704,25 @@ def test_tool_arguments_are_redacted_by_default():
     assert not any("San Francisco" in str(v) for v in attributes.values())
 
 
-def test_tool_arguments_are_kept_when_capture_is_on(monkeypatch):
-    monkeypatch.setenv("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", "true")
+@pytest.mark.parametrize(
+    ("mode", "kept"),
+    [
+        ("SPAN_ONLY", True),
+        ("SPAN_AND_EVENT", True),
+        ("EVENT_ONLY", False),
+        ("NO_CONTENT", False),
+        ("true", False),
+    ],
+)
+def test_tool_arguments_on_spans_follow_span_capture_modes(monkeypatch, mode, kept):
+    monkeypatch.setenv("OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT", mode)
     attributes = _tool_span_attributes()
-    assert "San Francisco" in attributes["tool.parameters"]
-    assert "San Francisco" in attributes["gen_ai.tool.call.arguments"]
+    if kept:
+        assert "San Francisco" in attributes["tool.parameters"]
+        assert "San Francisco" in attributes["gen_ai.tool.call.arguments"]
+    else:
+        assert attributes["tool.parameters"] == "__REDACTED__"
+        assert not any("San Francisco" in str(v) for v in attributes.values())
 
 
 @pytest.mark.parametrize(

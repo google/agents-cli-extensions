@@ -69,6 +69,8 @@ class FakeSessionService:
         if request.name not in self.sessions:
             raise NotFound(request.name)
         self.events[request.name].append(request.event)
+        for key, value in (request.event.actions.state_delta or {}).items():
+            self.sessions[request.name].session_state[key] = value
 
     async def list_events(self, request):
         events = sorted(self.events[request.parent], key=lambda e: e.timestamp)
@@ -113,6 +115,10 @@ def isolated(monkeypatch, tmp_path):
         "SESSION_TYPE",
         "AGENT_ENGINE_SESSION_NAME",
         "BQ_ANALYTICS_DATASET_ID",
+        "GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY",
+        "OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT",
+        "OTEL_INSTRUMENTATION_GENAI_COMPLETION_HOOK",
+        "OTEL_INSTRUMENTATION_GENAI_UPLOAD_BASE_PATH",
         "MEMORY_BANK_ENABLED",
         "MEMORY_BANK_ENGINE_NAME",
         "GOOGLE_CLOUD_AGENT_ENGINE_ID",

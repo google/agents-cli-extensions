@@ -33,6 +33,10 @@ from typing import Any
 from app.app_utils.bq_analytics.recorder import AgentEventsRecorder
 from app.app_utils.bq_analytics.uploader import Writer
 from app.app_utils.remote_agents import remote_agent_url
+from app.app_utils.tool_declarations import (
+    list_tool_declarations,
+    subagent_tool_declarations,
+)
 
 __all__ = ["flush", "start_turn", "writer"]
 
@@ -99,6 +103,7 @@ def start_turn(
         and config.get("type") == "sdk"
         and name not in remote
     }
+    tools = list_tool_declarations(options)
     return AgentEventsRecorder(
         out,
         prompt=prompt,
@@ -110,6 +115,8 @@ def start_turn(
         instruction=instruction,
         remote_agents=remote,
         local_servers=local,
+        tools=tools,
+        subagent_tools=lambda name: subagent_tool_declarations(options, name, tools),
     )
 
 

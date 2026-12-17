@@ -98,17 +98,17 @@ class AgentNameProcessor(SpanProcessor):
 def system_prompt_attributes(system_prompt: Any) -> dict[str, str]:
     """The turn span's record of the system prompt the model got, as ADK's.
 
-    Empty unless content capture is on: the prompt can hold the user's memories.
+    Empty unless span content capture is on: the prompt can hold the user's memories.
     """
     text = system_prompt_text(system_prompt)
-    if not text or not config.capture_content():
+    if not text or not config.capture_span_content():
         return {}
     return {"gen_ai.system_instructions": gen_ai_json_dumps([TextPart(content=text)])}
 
 
 def _trace_config() -> TraceConfig:
     os.environ.setdefault("OPENINFERENCE_ENABLE_GENAI_SEMCONV", "true")
-    if not config.capture_content():
+    if not config.capture_span_content():
         os.environ.setdefault("OPENINFERENCE_HIDE_INPUTS", "true")
         os.environ.setdefault("OPENINFERENCE_HIDE_OUTPUTS", "true")
     return _TraceConfig()
