@@ -264,3 +264,11 @@ class TestMain:
 
         assert mod.main() == 2
         assert "--url is not supported" in capsys.readouterr().err
+
+    @pytest.mark.parametrize(
+        "extra",
+        [["--timeout", "60"], ["--retries", "2"], ["--format", "agents-cli"]],
+    )
+    def test_accepts_v2_eval_run_flags(self, mod, project, monkeypatch, extra):
+        monkeypatch.setattr(sys, "argv", [*sys.argv, *extra])
+        assert mod.main() == 0

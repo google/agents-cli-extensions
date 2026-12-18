@@ -211,6 +211,9 @@ class TestBuiltinArgv:
             ["--app-name", "app"],
             ["--concurrency", "4"],
             ["--header", "X-Key: v"],
+            ["--timeout", "60"],
+            ["--retries", "2"],
+            ["--format", "agents-cli"],
         ],
     )
     def test_accepts_the_flags_the_builtin_takes(self, mod, tmp_path, argv, monkeypatch):
@@ -252,6 +255,18 @@ class TestOutputPath:
         assert code == 0
         written = list(target.iterdir())
         assert len(written) == 1 and written[0].name.startswith("eval_dataset_")
+
+
+@pytest.mark.parametrize(
+    "rel_path", [".agents-cli/manifest.yaml", "agents-cli-manifest.yaml"]
+)
+def test_agent_name_reads_v2_and_legacy_manifests(mod, tmp_path, monkeypatch, rel_path):
+    manifest = tmp_path / rel_path
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text("name: custom_lc_agent\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    assert mod._agent_name() == "custom_lc_agent"
 
 
 def _stub_app_agent(monkeypatch) -> None:

@@ -21,6 +21,7 @@ project does serve, so the built-in is fine and runs unchanged.
 
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import subprocess
@@ -29,16 +30,29 @@ import sys
 import yaml
 
 
-def _deployment_target() -> str:
-    manifest = pathlib.Path("agents-cli-manifest.yaml")
+def _deployed_to_agent_runtime() -> bool:
+    targets = []
+    manifest = pathlib.Path(".agents-cli/manifest.yaml")
     if not manifest.exists():
-        return ""
-    data = yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}
-    return str(data.get("create_params", {}).get("deployment_target", ""))
+        manifest = pathlib.Path("agents-cli-manifest.yaml")
+    if manifest.exists():
+        data = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+        create_params = data.get("create_params") if isinstance(data, dict) else None
+        if isinstance(create_params, dict):
+            targets.append(create_params.get("deployment_target"))
+    # `agents-cli deploy --deployment-target` can differ from the manifest.
+    metadata = pathlib.Path(".agents-cli/deployment_metadata.json")
+    if not metadata.exists():
+        metadata = pathlib.Path("deployment_metadata.json")
+    if metadata.exists():
+        data = json.loads(metadata.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            targets.append(data.get("deployment_target"))
+    return "agent_runtime" in targets
 
 
 def main() -> int:
-    if _deployment_target() == "agent_runtime":
+    if _deployed_to_agent_runtime():
         print(
             "Publishing to Gemini is not supported by the langchain extension on "
             "Agent Runtime: registration there invokes the agent with "

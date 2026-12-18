@@ -20,8 +20,7 @@ over A2A. Read `.agents/skills/agents-cli-langchain/SKILL.md` before changing ei
    (LangGraph Studio) or `agents-cli run "prompt"`.
 2. Write eval cases by hand in `tests/eval/datasets/`, then `agents-cli eval run` until it
    holds up. `agents-cli eval compare` shows regressions; `agents-cli eval analyze` clusters
-   failures. `eval dataset synthesize` and `eval optimize` need an ADK agent to introspect,
-   so this project refuses them.
+   failures. (`eval dataset synthesize` and `eval optimize` are ADK-only.)
 3. `uv run pytest tests/unit tests/integration` before deploying.
 4. `agents-cli deploy` **only after the user approves it.**
 
@@ -30,6 +29,6 @@ over A2A. Read `.agents/skills/agents-cli-langchain/SKILL.md` before changing ei
 - Change only what was asked. Keep surrounding code, comments, and config values.
 - **Never change the model** unless asked. On a model 404, fix `GOOGLE_CLOUD_LOCATION`
   (try `global`), not the model name.
-- Run Python through uv: `uv run python script.py`, after `agents-cli install`.
+- Run Python through uv: `uv run python script.py`, after `uv sync`.
 - Same error three times means fix the cause, not retry.
 - Terraform 409: `terraform import`, don't recreate.

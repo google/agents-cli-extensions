@@ -41,7 +41,7 @@ Extensions run on top of `agents-cli`, so install it first. Check [Agents CLI](h
 
 ## Installing an extension
 
-Each extension's README, linked from the [table above](#available-extensions), explains how to install it. By default an extension is installed at project scope: it is recorded in the project's `agents-cli-extensions.yaml`, or loaded from an `agents-cli-extension.yaml` at the project root, and affects only that project.
+Each extension's README, linked from the [table above](#available-extensions), explains how to install it. By default an extension is installed at project scope: it is recorded in the project's `.agents-cli/extensions.yaml` (or legacy `agents-cli-extensions.yaml`), or loaded from an `agents-cli-extension.yaml` at the project root, and affects only that project.
 
 ### Installing from PyPI
 
@@ -64,7 +64,7 @@ agents-cli extension add google/agents-cli-extensions#core/langchain/template --
 A global install has these consequences:
 
 - **It applies to every project on your machine.** The extension is recorded in `~/.config/agents-cli/agents-cli-extensions.yaml` (`%APPDATA%\agents-cli` on Windows) and vendored under `extensions/` in the same directory. Its overrides take effect in every project you run `agents-cli` in, including projects that weren't built for it. For example, a global LangChain extension replaces `run` and `eval generate` in your ADK projects too.
-- **It works outside a project.** Project scope needs an `agents-cli-manifest.yaml` in the current directory or a parent; user scope does not. Use it when you need an override before a project exists.
+- **It works outside a project.** Project scope needs a `.agents-cli/manifest.yaml` (or legacy `agents-cli-manifest.yaml`) in the current directory or a parent; user scope does not. Use it when you need an override before a project exists.
 - **It isn't shared.** Nothing is committed to a repository, so teammates and CI don't get the extension, and the same command can behave differently on your machine than on theirs.
 - **Project scope takes precedence.** If a project-scope extension overrides the same command, the project's version runs. `agents-cli info` and `agents-cli <command> --help` show which one is active.
 - **Removal checks project scope first.** `agents-cli extension remove <name>` removes the project-scope copy if there is one, so an extension installed at both scopes needs a second `remove` to drop the global one.
@@ -75,15 +75,15 @@ Prefer project scope unless you want the extension active everywhere on your mac
 
 ```bash
 agents-cli extension list              # active extensions, their scope, and the commands they contribute
+agents-cli extension sync              # restore missing or stale vendored copies from the pinned commits
 agents-cli extension update [<name>]   # move the pin to the latest commit of the tracked ref
 agents-cli extension remove <name>     # remove the entry and delete the vendored copy
-agents-cli install                     # restore missing or stale vendored copies from the pinned commits
 agents-cli info                        # active extensions, their sources, and any conflicts
 ```
 
 - `extension update` re-resolves the ref that was pinned. A tag or SHA resolves to itself, so nothing changes. To move to a different tag, or to roll back, run `extension add` again with the new `--ref`; it replaces the existing pin. Nothing updates in the background.
 - `extension remove` acts on one scope per call, checking the project scope before the user scope. An extension installed at both scopes needs two `remove` calls.
-- `agents-cli install` re-fetches vendored copies on a fresh checkout or in CI and never moves a pin.
+- `agents-cli extension sync` re-fetches vendored copies on a fresh checkout or in CI and never moves a pin.
 - If two extensions at the same scope claim one command, the first wins and the later one is ignored. `extension list` and `info` report the conflict.
 - `extension list` and `info` also flag an extension whose `requires` range no longer matches the running CLI. Run `agents-cli extension update <name>` to pull a version that supports it.
 - `agents-cli --help` marks a command that an extension overrides or adds with `[↑ <extension>]`. `agents-cli <command> --help` shows the extension it comes from, its scope, and the command it runs.
@@ -120,7 +120,7 @@ make lock-check      # check each template's uv.lock matches its pyproject.toml
 To try a template from your checkout:
 
 ```bash
-uv run agents-cli create my-agent --agent local@$PWD/core/langchain/template -p
+uv run agents-cli create my-agent --template local@$PWD/core/langchain/template -p
 ```
 
 ## Contributing

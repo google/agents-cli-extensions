@@ -22,11 +22,11 @@ The model runs on Claude on Gemini platform and must be enabled in Model Garden.
 | ADK guidance | This project |
 |---|---|
 | `LlmAgent`, `Agent` | `ClaudeAgentOptions(model=..., system_prompt=..., ...)` assigned to `root_agent` |
-| `Agent(name=...)` | `AGENT_NAME` in `app/app_utils/settings.py` (`ClaudeAgentOptions` has no name); keep it equal to `create_params.root_agent_name` in `agents-cli-manifest.yaml` |
+| `Agent(name=...)` | `AGENT_NAME` in `app/app_utils/settings.py` (`ClaudeAgentOptions` has no name); keep it equal to `create_params.root_agent_name` in `.agents-cli/manifest.yaml` |
 | `google.adk.tools`, `FunctionTool` | `@tool(...)` async functions, served by `create_sdk_mcp_server` and passed in `mcp_servers` |
 | `adk web`, `agents-cli playground` | Unavailable (no SDK dev UI). Use `agents-cli run`, or `uv run uvicorn app.fast_api_app:app --port 8080` |
 | ADK runner behind `agents-cli run` | `agents-cli run` runs `root_agent` in process |
-| `agents-cli eval dataset synthesize`, `eval optimize` | Unavailable: both drive the agent through ADK. The command says so and exits |
+| `eval dataset generate-cases` / `synthesize` / `eval optimize` | Unavailable without an ADK server (ADK-only); use `eval dataset list/show/create/add-case` or write cases in `tests/eval/datasets/` by hand |
 | `agents-cli eval generate --url` (traces from a served agent) | Unavailable: `eval generate` runs `root_agent` in process; the command refuses `--url` |
 | ADK sessions | Claude sessions, one per A2A conversation; pick `--session-type` (`agent_platform_sessions`, `cloud_sql`, or `in_memory`, rendered into `app/app_utils/settings.py`). `agent_platform_sessions` needs no extra infra; `cloud_sql` uses Terraform on `cloud_run` or manual PSC-I + connector setup on `agent_runtime` (`references/claude.md`) |
 
@@ -66,18 +66,19 @@ keep `Bash` and file-editing tools out of a served agent unless the user asks.
 ## Commands
 
 ```bash
-agents-cli install                  # uv sync
+uv sync                             # install dependencies
+agents-cli ui                       # open Agent Command Center
 agents-cli run "hello"              # run root_agent in process; prints a session id
 agents-cli run "and?" --session-id <id>   # continue that conversation
-agents-cli eval generate --dataset tests/eval/datasets/basic-dataset.json -o tests/eval/output/
-agents-cli eval grade --traces tests/eval/output/<dataset>.json --config tests/eval/eval_config.yaml
+agents-cli eval run                 # run inference and grade into a Run Bundle
 agents-cli deploy
 agents-cli scaffold enhance -d cloud_run --cicd-runner github_actions   # add infra later
 ```
 
-`run`, `eval generate`, `publish gemini`, `playground`, `eval dataset` and
-`eval optimize` are overridden by `agents-cli-extension.yaml` at the project root.
-Prefix any command with `AGENTS_CLI_DISABLE_OVERRIDES=1` to reach the built-in instead.
+`run`, `eval generate`, `publish gemini` and `playground` are overridden by
+`agents-cli-extension.yaml` at the project root, and `eval run` uses the
+`eval generate` override automatically. Prefix any command with
+`AGENTS_CLI_DISABLE_OVERRIDES=1` to reach the built-in instead.
 
 ## Serving
 

@@ -382,7 +382,7 @@ through the Telemetry API, using the standard GenAI span, log and metric names. 
 turn is an `invoke_agent` span, each tool call an `execute_tool` span, and the CLI's own
 spans (`claude_code.llm_request` per model call, with tokens) nest under the turn.
 Spans and metrics carry `gen_ai.agent.name`, which is `AGENT_NAME`; to rename the
-agent, change it and `create_params.root_agent_name` in `agents-cli-manifest.yaml`
+agent, change it and `create_params.root_agent_name` in `.agents-cli/manifest.yaml`
 together.
 
 Settings (also read from `.env`):
@@ -427,10 +427,13 @@ so far, without earlier turns. On Agent Runtime the agent's identity needs write
 to the bucket, which a project Editor's `infra` run can't grant (uploads then fail with
 a 403).
 
-### BigQuery Agent Analytics (`--bq-analytics`)
+### BigQuery Agent Analytics
 
-With `BQ_ANALYTICS_DATASET_ID` set (the `--bq-analytics` Terraform sets it on the
-deployed agent), `app/app_utils/bq_analytics/` writes each turn's events to an
+Enable BigQuery Agent Analytics for an environment with
+`agents-cli observability enable --environment <env>` (or set `BQ_ANALYTICS=on`
+and `BQ_ANALYTICS_DATASET_ID` directly; `BQ_ANALYTICS=off` disables it even when
+`BQ_ANALYTICS_DATASET_ID` is present). When enabled, `app/app_utils/bq_analytics/`
+writes each turn's events to an
 `agent_events` table with BigQuery Agent Analytics' schema, event types and `v_*` views,
 so its SDK and Looker dashboards work. With the user's approval,
 run `agents-cli infra single-project --apply` before the first deploy: it creates the
@@ -476,5 +479,5 @@ gcloud logging read 'resource.type="aiplatform.googleapis.com/ReasoningEngine" A
   this: with more than one instance, send a conversation's turns one at a time, or one
   of two concurrent turns is lost.
 - `scaffold enhance` (e.g. `-d cloud_run --cicd-runner github_actions`) re-renders from
-  the template in `agents-cli-manifest.yaml` and leaves `app/` alone.
+  the template in `.agents-cli/manifest.yaml` and leaves `app/` alone.
 - Deployment depends on `app/fast_api_app.py` exposing `app`; keep that import working.

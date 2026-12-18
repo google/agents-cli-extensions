@@ -1,5 +1,24 @@
 # Release notes
 
+## [2.0.0a1] - 2026-12-18
+
+- Add `agents-cli` 2.0 compatibility across the Claude and LangChain extensions
+  while keeping 1.x fallback support:
+  - Read `.agents-cli/manifest.yaml` and `.agents-cli/deployment_metadata.json`
+    (falling back to legacy root files) in `publish gemini`, LangChain's
+    `eval generate`, and Claude's load test.
+  - Accept `--timeout`, `--retries`, and `--format` on `eval generate` so
+    `agents-cli eval run` works with 2.0 flags.
+  - Remove the `eval.dataset` and `eval.optimize` overrides so `agents-cli` 2.0
+    handles ADK-only eval commands natively without command-group override
+    warnings.
+  - Update READMEs, `AGENTS.md`, and shipped extension skills for 2.0 commands
+    and flags (`--template`, `uv sync`, `agents-cli extension sync`,
+    `agents-cli eval run`, and `agents-cli observability enable`).
+- Claude: Honor `BQ_ANALYTICS=off` (and `false`, `0`, `no`) in BigQuery Agent
+  Analytics so disabling analytics at deploy time keeps the writer off even
+  when `BQ_ANALYTICS_DATASET_ID` is set.
+
 ## [1.18.0] - 2026-12-17
 
 - Claude: Serve the REST API of ADK's `api_server`, so

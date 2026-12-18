@@ -7,9 +7,9 @@ This is a Claude Agent SDK project, not an ADK one: `app/agent.py` declares
 
 > **Experimental.** Agent Runtime and Cloud Run are the supported targets. Models
 > are Claude on Gemini platform: the model named in `app/agent.py` must be enabled in Model
-> Garden for the project. `agents-cli playground`, `eval dataset synthesize` and `eval
-> optimize` need ADK, so this project refuses them, as does `publish gemini`
-> on Agent Runtime.
+> Garden for the project. `agents-cli playground` is unavailable (no SDK dev UI),
+> `eval dataset synthesize` and `eval optimize` are ADK-only, and `publish gemini`
+> is refused on Agent Runtime.
 
 ## The loop
 
@@ -28,6 +28,6 @@ This is a Claude Agent SDK project, not an ADK one: `app/agent.py` declares
   deployment", the model is not enabled for the project; ask the user to enable it.
 - List the agent's tools explicitly (`tools=[...]`, `allowed_tools=[...]`); never give a
   served agent Claude Code's `Bash` or file-editing tools unless the user asks.
-- Run Python through uv: `uv run python script.py`, after `agents-cli install`.
+- Run Python through uv: `uv run python script.py`, after `uv sync`.
 - Same error three times means fix the cause, not retry.
 - Terraform 409: `terraform import`, don't recreate.

@@ -61,10 +61,11 @@ agents-cli scaffold enhance google/agents-cli-extensions/core/claude/template \
 
 Optional: `--name <name>` (default: the directory name), which also names the deployed
 service or agent; `--region <region>` (default `us-east1`; `infra` deploys there, so pass
-the same one to `deploy`); `--bq-analytics` to log each turn to BigQuery Agent
-Analytics; `--memory-bank` to give the agent memory of each user in Memory Bank; and
-`--agent-gateway` (`agent_runtime` only) to add `AGENT_GATEWAY_ROOT_CERTIFICATES` to
-`Dockerfile` when binding an egress Agent Gateway.
+the same one to `deploy`); `--memory-bank` to give the agent memory of each user in Memory
+Bank; and `--agent-gateway` (`agent_runtime` only) to add
+`AGENT_GATEWAY_ROOT_CERTIFICATES` to `Dockerfile` when binding an egress Agent Gateway.
+To enable BigQuery Agent Analytics for an environment after scaffolding, run
+`agents-cli observability enable --environment <env>`.
 
 On `agent_runtime`, `publish gemini` does not work: tell the user before choosing it.
 Choose `--session-type agent_platform_sessions` (default; Console playground and session
@@ -177,7 +178,7 @@ history keep them. On AWS, follow `migrate-from-aws.md` step 3.
 Then delete `.agents-cli-original/`; `enhance`'s backup keeps a copy, `.env` included.
 
 Check: `uv run python -c "from app.agent import root_agent; print(type(root_agent).__name__)"`
-prints `ClaudeAgentOptions`, `agents-cli install` succeeds, `.agents-cli-original/` is
+prints `ClaudeAgentOptions`, `uv sync` succeeds, `.agents-cli-original/` is
 gone, and `git status` shows no deleted user file besides the ones the user agreed to.
 
 ## 5. Tweaks
@@ -257,15 +258,15 @@ Leave the rest of `app/app_utils/` alone: it is the runtime that serves the agen
 ## 6. Verify
 
 ```bash
-agents-cli install
-agents-cli lint
+uv sync
+uv run ruff check . && uv run ruff format --check . && uv run codespell && uv run ty check .
 uv run pytest tests/unit
 agents-cli run "<a prompt from the user's README or scripts>"
 uv run pytest tests/integration
 ```
 
 Fix lint in the files you wrote or edited with `uv run ruff check --fix app && uv run
-ruff format app`. If `agents-cli lint` flags the user's original files (scripts,
+ruff format app`. If the lint checks flag the user's original files (scripts,
 notebooks, parked files), add them to `[tool.ruff] extend-exclude`, `[tool.ty.src]
 exclude` (e.g. `"bookshop/**"`) and, for spelling, `[tool.codespell] skip` instead of
 restyling them. If it flags the template's files because the user's own `[tool.ruff]`
@@ -289,7 +290,8 @@ agents-cli run --url <service-url> --mode a2a --app-name app "<the same prompt>"
 ```
 
 On projects deploying to `agent_runtime` with Agent Identity, skip the service account.
-Still run `infra single-project --apply` first when the project has `--bq-analytics`: it
+Still run `infra single-project --apply` first when BigQuery Agent Analytics is enabled
+(`agents-cli observability enable`): it
 creates the Agent Runtime agent (named after the project), the dataset and the agent's
 BigQuery roles, and `deploy` then updates that same agent. Query it with
 `--url https://<region>-aiplatform.googleapis.com/v1/<Agent Runtime ID>`, the resource
@@ -330,6 +332,6 @@ recreated route.
 | `MCP server '<name>' runs 'npx', which is not installed here` | Uncomment the Node.js line in `Dockerfile` |
 | Agent answers without using its tools | Check `allowed_tools` names: `mcp__<mcp_servers key>__<tool>` |
 | Subagent never called | Add `"Agent"` to `tools` and `allowed_tools` |
-| `agents-cli install` finds no solution for `claude-agent-sdk` | A spec carried over from the original project is older than the template needs (`>=0.2.158`). Restore the template's (step 4) |
+| `uv sync` finds no solution for `claude-agent-sdk` | A spec carried over from the original project is older than the template needs (`>=0.2.158`). Restore the template's (step 4) |
 | Cloud Build fails at `uv sync --frozen` with no lock file | `.gitignore` excludes `uv.lock`, and `.gcloudignore` includes `.gitignore`. Remove `uv.lock` from `.gitignore` |
 | Cloud Build fails to download packages | `uv.lock` points at a private index. Re-lock with `uv lock --default-index https://pypi.org/simple` |

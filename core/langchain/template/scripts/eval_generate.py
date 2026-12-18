@@ -47,10 +47,13 @@ def _resolve_output_path(output: str) -> Path:
 
 def _agent_name() -> str:
     default_name = "agent"
-    manifest = Path("agents-cli-manifest.yaml")
+    manifest = Path(".agents-cli/manifest.yaml")
+    if not manifest.exists():
+        manifest = Path("agents-cli-manifest.yaml")
     if not manifest.exists():
         logging.warning(
-            "%s not found; using %r as the agent name.", manifest, default_name
+            ".agents-cli/manifest.yaml not found; using %r as the agent name.",
+            default_name,
         )
         return default_name
     try:
@@ -164,6 +167,9 @@ def main() -> int:
     parser.add_argument(
         "--concurrency", default=None, help="Ignored; cases run in order."
     )
+    parser.add_argument("--timeout", default=None, help="Ignored.")
+    parser.add_argument("--retries", default=None, help="Ignored.")
+    parser.add_argument("--format", default=None, help="Ignored.")
     parser.add_argument(
         "--header", action="append", default=[], help="Ignored; no server."
     )

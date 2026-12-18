@@ -34,6 +34,14 @@ def _load():
 
 
 @pytest.mark.parametrize(
+    "layout",
+    [
+        (".agents-cli/manifest.yaml", ".agents-cli/deployment_metadata.json"),
+        ("agents-cli-manifest.yaml", "deployment_metadata.json"),
+    ],
+    ids=["v2-dotdir", "v1-legacy"],
+)
+@pytest.mark.parametrize(
     "targets,refused",
     [
         (("cloud_run", None), False),
@@ -43,14 +51,19 @@ def _load():
     ],
 )
 def test_only_an_agent_runtime_deployment_is_refused(
-    monkeypatch, tmp_path, capsys, targets, refused
+    monkeypatch, tmp_path, capsys, layout, targets, refused
 ):
+    manifest_rel, metadata_rel = layout
     manifest_target, deployed_target = targets
-    (tmp_path / "agents-cli-manifest.yaml").write_text(
+    manifest_path = tmp_path / manifest_rel
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(
         f"create_params:\n  deployment_target: {manifest_target}\n", encoding="utf-8"
     )
     if deployed_target:
-        (tmp_path / "deployment_metadata.json").write_text(
+        metadata_path = tmp_path / metadata_rel
+        metadata_path.parent.mkdir(parents=True, exist_ok=True)
+        metadata_path.write_text(
             json.dumps({"deployment_target": deployed_target}), encoding="utf-8"
         )
     monkeypatch.chdir(tmp_path)

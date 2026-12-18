@@ -10,15 +10,14 @@ Run a [LangChain](https://python.langchain.com) agent, LangGraph graph, or Deep 
 | `run` | Invokes the compiled graph in-process. |
 | `eval generate` | Generates eval traces in the standard `EvaluationDataset` shape, so `eval grade` works unchanged. |
 | `publish gemini` | Registers over A2A; refused on Agent Runtime, which needs ADK. |
-| `eval dataset`, `eval optimize` | Refused with an explanation: both need an ADK agent. |
 
 ## Installation
 
 Install [Agents CLI](https://github.com/google/agents-cli) first, then scaffold a project from the template:
 
 ```bash
-agents-cli create my-agent --agent google/agents-cli-extensions/core/langchain/template -d cloud_run
-cd my-agent && agents-cli install
+agents-cli create my-agent --template google/agents-cli-extensions/core/langchain/template -d cloud_run
+cd my-agent && uv sync
 ```
 
 Append `@<tag|branch|sha>` to the template path to pin a version. The project's `agents-cli-extension.yaml` holds the overrides and is loaded automatically, so commit it.
@@ -53,4 +52,4 @@ This installs only the command overrides, not the template's agent code or depen
 - `langgraph.json` pointing at that graph (used by `playground`).
 - `langgraph`, `langchain`, and `langgraph-cli[inmem]` in the project's dependencies.
 
-The extension is installed at project scope: it is recorded in `agents-cli-extensions.yaml` and vendored under `extensions/`, so commit both. `extension add` prompts before installing; pass `--yes` to skip the prompt in automation. See the [root README](../../README.md#managing-extensions) for updating and removing extensions.
+The extension is installed at project scope: it is recorded in `.agents-cli/extensions.yaml` (or legacy `agents-cli-extensions.yaml`) and vendored under `extensions/`, so commit both. `extension add` prompts before installing; pass `--yes` to skip the prompt in automation. See the [root README](../../README.md#managing-extensions) for updating and removing extensions.

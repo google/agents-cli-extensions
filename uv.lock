@@ -540,7 +540,7 @@ wheels = [
 
 [[package]]
 name = "google-agents-cli-extensions"
-version = "1.18.0"
+version = "2.0.0a1"
 source = { virtual = "." }
 
 [package.dev-dependencies]
@@ -556,7 +556,7 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "google-agents-cli", specifier = ">=1.15.0,<2" },
+    { name = "google-agents-cli", specifier = ">=1.15.0,!=2.0.0,<=2.0.0" },
     { name = "jsonschema", specifier = ">=4.20" },
     { name = "pytest", specifier = ">=9.0.2" },
     { name = "pyyaml", specifier = ">=6.0.2" },

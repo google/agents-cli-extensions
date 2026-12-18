@@ -1,7 +1,7 @@
 # The PyPI package agents-cli installs extensions from, plus the dev tooling for this repo.
 [project]
 name = "google-agents-cli-extensions"
-version = "1.18.0"
+version = "2.0.0a1"
 requires-python = ">=3.11"
 description = "Extensions for agents-cli, installed with `agents-cli extension add pypi@agents-cli-extensions`."
 readme = "README.md"
@@ -36,7 +36,7 @@ only-include = ["core", "README.md", "LICENSE"]
 [dependency-groups]
 dev = [
     # The contract tests parse manifests and scaffold templates with the CLI itself.
-    "google-agents-cli>=1.15.0,<2",
+    "google-agents-cli>=1.15.0,<=2.0.0,!=2.0.0",
     "pytest>=9.0.2",
     "jsonschema>=4.20",
     "pyyaml>=6.0.2",
@@ -50,6 +50,7 @@ package = false
 [tool.pytest.ini_options]
 # Each template's own tests/ belong to the generated project, not this repo.
 testpaths = ["core/*/tests", "tools/*/tests"]
+pythonpath = ["."]
 
 [tool.ruff]
 line-length = 90

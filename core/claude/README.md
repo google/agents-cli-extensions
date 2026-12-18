@@ -9,15 +9,15 @@ Run a Claude Agent SDK agent through the `agents-cli` lifecycle: scaffold, run, 
 | `run` | Runs the agent in-process with a single prompt. |
 | `eval generate` | Generates eval traces in the standard `EvaluationDataset` shape, so `eval grade` works unchanged. |
 | `publish gemini` | Registers over A2A; refused on Agent Runtime, which needs ADK. |
-| `playground`, `eval dataset`, `eval optimize` | Refused with an explanation: the SDK has no local dev UI, and the eval commands need an ADK agent. |
+| `playground` | Refused with an explanation: the SDK has no local dev UI. |
 
 ## Installation
 
 Install [Agents CLI](https://github.com/google/agents-cli) first, then scaffold a project from the template:
 
 ```bash
-agents-cli create my-agent --agent google/agents-cli-extensions/core/claude/template -d cloud_run
-cd my-agent && agents-cli install
+agents-cli create my-agent --template google/agents-cli-extensions/core/claude/template -d cloud_run
+cd my-agent && uv sync
 ```
 
 Append `@<tag|branch|sha>` to the template path to pin a version. The project's `agents-cli-extension.yaml` holds the overrides and is loaded automatically, so commit it.

@@ -283,6 +283,9 @@ def main() -> int:
     parser.add_argument(
         "--concurrency", default=None, help="Ignored; cases run in order."
     )
+    parser.add_argument("--timeout", default=None, help="Ignored.")
+    parser.add_argument("--retries", default=None, help="Ignored.")
+    parser.add_argument("--format", default=None, help="Ignored.")
     parser.add_argument(
         "--header", action="append", default=[], help="Ignored; no server."
     )

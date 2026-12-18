@@ -29,12 +29,12 @@ Wrap them in a `StateGraph` node if you need to bring one along.
 when you can:
 
 ```bash
-agents-cli create my-lc-agent --agent google/agents-cli-extensions/core/langchain/template -d cloud_run --cicd-runner github_actions
+agents-cli create my-lc-agent --template google/agents-cli-extensions/core/langchain/template -d cloud_run --cicd-runner github_actions
 ```
 
 For a project that skipped them, `agents-cli scaffold enhance -d cloud_run
 --cicd-runner github_actions` re-renders from the template recorded in
-`agents-cli-manifest.yaml` as `base_template`. It fetches that template, so it
+`.agents-cli/manifest.yaml` as `base_template`. It fetches that template, so it
 needs network access, and it does not touch `app/`.
 
 ## Serving (A2A protocol)
@@ -78,11 +78,10 @@ AGENTS_CLI_DISABLE_OVERRIDES=1 agents-cli run --url https://<service-url> --mode
 ## Journey
 
 ```bash
-agents-cli create my-lc-agent --agent google/agents-cli-extensions/core/langchain/template -d cloud_run
-cd my-lc-agent && agents-cli install
+agents-cli create my-lc-agent --template google/agents-cli-extensions/core/langchain/template -d cloud_run
+cd my-lc-agent && uv sync
 agents-cli run "hello"                     # in-process graph invocation
-agents-cli eval generate --dataset tests/eval/datasets/basic-dataset.json -o tests/eval/output/
-agents-cli eval grade --traces tests/eval/output/<dataset>.json --config tests/eval/eval_config.yaml
+agents-cli eval run                        # generate traces, then grade them
 agents-cli deploy                          # native deploy (by deployment target)
 ```
 

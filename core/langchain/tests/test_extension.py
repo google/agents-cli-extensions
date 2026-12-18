@@ -62,32 +62,13 @@ class TestExtensionSpec:
         # scaffold.* belongs to the CLI now: the template is the scaffold.
         assert not {n for n in overrides if n.startswith("scaffold.")}
 
-    def test_refuses_the_adk_only_commands(self):
-        """Unoverridden, these die on a missing `google.adk` import or `adk` binary."""
-        spec = _spec()
-        refused = {
-            c.name: c.run
-            for c in spec.commands
-            if c.kind == "override" and "scripts/unsupported.py" in c.run
-        }
+    def test_does_not_override_eval_dataset_or_optimize(self):
+        """2.0 CLI natively guards ADK-only eval commands and forbids overriding groups."""
+        overrides = {c.name for c in _spec().commands if c.kind == "override"}
 
-        assert set(refused) == {"eval.dataset", "eval.optimize"}
-        assert refused["eval.dataset"][-1] == "eval dataset"
-        assert (_TEMPLATE_DIR / "scripts" / "unsupported.py").is_file()
-
-    def test_every_refusal_explains_itself(self):
-        """The message is the only guidance the user gets, so it must be specific."""
-        import importlib.util
-
-        spec = importlib.util.spec_from_file_location(
-            "lc_unsupported", _TEMPLATE_DIR / "scripts" / "unsupported.py"
-        )
-        assert spec is not None and spec.loader is not None
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-
-        named = {c.run[-1] for c in _spec().commands if "scripts/unsupported.py" in c.run}
-        assert named == set(mod._REASONS), "a refusal has no reason written for it"
+        assert "eval.dataset" not in overrides
+        assert "eval.optimize" not in overrides
+        assert not (_TEMPLATE_DIR / "scripts" / "unsupported.py").exists()
 
     def test_every_script_it_points_at_ships_with_the_template(self):
         for command in _spec().commands:
@@ -108,6 +89,22 @@ class TestManifestMatchesPublishedSchema:
         jsonschema.validate(data, build_json_schema())
 
 
+def _template_flag() -> str:
+    from google.agents.cli.scaffold.commands.create import create
+
+    return (
+        "--template" if any("--template" in p.opts for p in create.params) else "--agent"
+    )
+
+
+def _read_manifest(project: Path) -> dict:
+    for rel in (".agents-cli/manifest.yaml", "agents-cli-manifest.yaml"):
+        path = project / rel
+        if path.is_file():
+            return yaml.safe_load(path.read_text(encoding="utf-8"))
+    raise FileNotFoundError(f"No project manifest found in {project}")
+
+
 @pytest.fixture(scope="module")
 def project(tmp_path_factory):
     """One scaffold from the template, shared by the checks below."""
@@ -119,7 +116,7 @@ def project(tmp_path_factory):
         create,
         [
             "langchain-probe",
-            "--agent",
+            _template_flag(),
             f"local@{_TEMPLATE_DIR}",
             "--skip-checks",
             "--skip-deps",
@@ -175,7 +172,7 @@ def test_cloud_sql_session_type_renders_database_infra(tmp_path):
         create,
         [
             "langchain-sql",
-            "--agent",
+            _template_flag(),
             f"local@{_TEMPLATE_DIR}",
             "--skip-checks",
             "--skip-deps",
@@ -190,7 +187,7 @@ def test_cloud_sql_session_type_renders_database_infra(tmp_path):
     )
     assert result.exit_code == 0, result.output
     project = tmp_path / "langchain-sql"
-    manifest = yaml.safe_load((project / "agents-cli-manifest.yaml").read_text())
+    manifest = _read_manifest(project)
     assert manifest["create_params"]["session_type"] == "cloud_sql"
     service_tf = (project / "deployment/terraform/single-project/service.tf").read_text()
     assert 'resource "google_sql_database_instance" "session_db"' in service_tf

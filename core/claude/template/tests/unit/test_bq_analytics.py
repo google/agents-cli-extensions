@@ -670,6 +670,17 @@ def test_no_dataset_means_no_writer(fresh_writer, monkeypatch):
     client.assert_not_called()
 
 
+@pytest.mark.parametrize("value", ["off", "OFF", "false", "0", "no"])
+def test_bq_analytics_off_disables_writer_even_with_dataset(
+    fresh_writer, monkeypatch, value
+):
+    monkeypatch.setenv("BQ_ANALYTICS", value)
+    monkeypatch.setenv("BQ_ANALYTICS_DATASET_ID", "telemetry")
+    with patch("google.cloud.bigquery.Client") as client:
+        assert bq_analytics.writer() is None
+    client.assert_not_called()
+
+
 @patch("google.cloud.bigquery.Client")
 def test_the_writer_creates_adks_table_and_views_then_streams_rows(
     client_cls, fresh_writer, monkeypatch

@@ -46,8 +46,15 @@ _writer_lock = threading.Lock()
 
 
 def writer() -> Writer | None:
-    """The process's writer, or None when BQ_ANALYTICS_DATASET_ID is unset."""
+    """The process's writer, or None when disabled or BQ_ANALYTICS_DATASET_ID is unset."""
     global _writer, _writer_failed
+    if os.environ.get("BQ_ANALYTICS", "").strip().lower() in {
+        "off",
+        "false",
+        "0",
+        "no",
+    }:
+        return None
     dataset = os.environ.get("BQ_ANALYTICS_DATASET_ID")
     if not dataset or _writer_failed:
         return None

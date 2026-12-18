@@ -65,7 +65,7 @@ class TestExtensionSpec:
         assert not {n for n in overrides if n.startswith("scaffold.")}
 
     def test_refuses_the_adk_only_commands(self):
-        """Unoverridden, these die on a missing `google.adk` import or `adk` binary."""
+        """`playground` has no Claude SDK dev UI; ADK-only eval commands are refused by the CLI."""
         spec = _spec()
         refused = {
             c.name: c.run
@@ -73,8 +73,7 @@ class TestExtensionSpec:
             if c.kind == "override" and "scripts/unsupported.py" in c.run
         }
 
-        assert set(refused) == {"playground", "eval.dataset", "eval.optimize"}
-        assert refused["eval.dataset"][-1] == "eval dataset"
+        assert set(refused) == {"playground"}
         assert (_TEMPLATE_DIR / "scripts" / "unsupported.py").is_file()
 
     def test_every_refusal_explains_itself(self):
@@ -132,6 +131,22 @@ class TestManifestMatchesPublishedSchema:
         jsonschema.validate(data, build_json_schema())
 
 
+def _template_flag() -> str:
+    from google.agents.cli.scaffold.commands.create import create
+
+    return (
+        "--template" if any("--template" in p.opts for p in create.params) else "--agent"
+    )
+
+
+def _read_manifest(project: Path) -> dict:
+    for rel in (".agents-cli/manifest.yaml", "agents-cli-manifest.yaml"):
+        path = project / rel
+        if path.is_file():
+            return yaml.safe_load(path.read_text(encoding="utf-8"))
+    raise FileNotFoundError(f"No project manifest found in {project}")
+
+
 def _scaffold(out: Path, *flags: str) -> Path:
     """A project made from the template, with `flags` added to `create`."""
     from click.testing import CliRunner
@@ -141,7 +156,7 @@ def _scaffold(out: Path, *flags: str) -> Path:
         create,
         [
             "claude-probe",
-            "--agent",
+            _template_flag(),
             f"local@{_TEMPLATE_DIR}",
             "--skip-checks",
             "--skip-deps",
@@ -272,7 +287,7 @@ def test_enhance_renders_the_agent_name_into_a_project_without_it(
     assert (project / ".agents-cli-original" / "app" / "agent.py").read_text() == (
         user_agent
     )
-    manifest = yaml.safe_load((project / "agents-cli-manifest.yaml").read_text())
+    manifest = _read_manifest(project)
     name = manifest["create_params"]["root_agent_name"]
     assert name == "bookshop_agent"
     settings = (project / "app/app_utils/settings.py").read_text()

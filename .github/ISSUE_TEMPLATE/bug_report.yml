@@ -47,7 +47,7 @@ body:
       label: 'Steps to Reproduce'
       description: 'Please provide the exact steps to reproduce the behavior.'
       placeholder: |-
-        1. Run `agents-cli create my-agent --agent google/agents-cli-extensions/core/langchain/template`
+        1. Run `agents-cli create my-agent --template google/agents-cli-extensions/core/langchain/template`
         2. Modify `...`
         3. Run `agents-cli run "..."`
         4. See error `...`
