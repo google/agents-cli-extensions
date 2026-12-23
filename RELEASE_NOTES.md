@@ -1,5 +1,11 @@
 # Release notes
 
+## [2.0.0a2] - 2026-12-22
+
+- Raise the contract tests' `google-agents-cli` floor to the 2.0 alphas (`>=2.0.0a1`), so this release is tested
+  against `google-agents-cli` 2.0.0a2 instead of 1.x. The extensions themselves still accept
+  `google-agents-cli>=1.14`.
+
 ## [2.0.0a1] - 2026-12-18
 
 - Add `agents-cli` 2.0 compatibility across the Claude and LangChain extensions
