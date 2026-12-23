@@ -65,6 +65,7 @@ _tracer = trace.get_tracer("langchain-agent")
 # ("app") so it matches the `agents-cli run --mode a2a` default (--agent-name).
 A2A_NAME = os.environ.get("A2A_NAME", "app")
 A2A_RPC_PATH = f"/a2a/{A2A_NAME}"
+_AI_MESSAGE_TYPES = ("ai", "AIMessageChunk")
 
 
 class LangGraphAgentExecutor(AgentExecutor):
@@ -100,6 +101,10 @@ class LangGraphAgentExecutor(AgentExecutor):
             ):
                 if mode == "messages":
                     chunk, _metadata = data
+                    # stream_mode="messages" also yields ToolMessage chunks from
+                    # ToolNode; only AI chunks belong in the user-facing reply.
+                    if getattr(chunk, "type", None) not in _AI_MESSAGE_TYPES:
+                        continue
                     text = content_to_text(getattr(chunk, "content", ""))
                     if text:
                         await updater.add_artifact(

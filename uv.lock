@@ -503,7 +503,7 @@ wheels = [
 
 [[package]]
 name = "google-agents-cli"
-version = "1.18.0"
+version = "1.19.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "a2a-sdk" },
@@ -533,14 +533,14 @@ dependencies = [
     { name = "uvicorn" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a8/30/82ce04f0554c4a44d07700474f217e9a921ce4eda3b326f37a12b55f350a/google_agents_cli-1.18.0.tar.gz", hash = "sha256:d0d13f9c740b1281d92afb79acbe9b3259b796df68f9e0f75595a07b1b5c9d4a", size = 1487543, upload-time = "2026-12-09T16:59:53.649Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f0/96/49398732b225f81aabbed20efa664fe6f7b6b987b491c4504fec136c07ff/google_agents_cli-1.19.0.tar.gz", hash = "sha256:efea713e6e9287fe343851140e8cff88f734aa2841bfe5cdfdd98d688679dcba", size = 1488682, upload-time = "2026-12-23T10:17:51.688Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/fe/b4/59318073f806292622a355c03df5bb7a52c555749b6ef73e0681c2304c20/google_agents_cli-1.18.0-py3-none-any.whl", hash = "sha256:85e461fc246f67dcbbcea4a1a8a6bd6416ca0845cf1689c3de350f110d22f8a0", size = 1828517, upload-time = "2026-12-09T16:59:51.812Z" },
+    { url = "https://files.pythonhosted.org/packages/91/0a/59953624ca7fd8becd015a309479c850f3a59a8c0704e00ab8df5bd83978/google_agents_cli-1.19.0-py3-none-any.whl", hash = "sha256:87a33b8b46e6f3fbde6dfdc0b816a75f93e6aba5e7aaf3f643fa0890a674eb0a", size = 1829256, upload-time = "2026-12-23T10:17:49.959Z" },
 ]
 
 [[package]]
 name = "google-agents-cli-extensions"
-version = "1.18.0"
+version = "1.18.1"
 source = { virtual = "." }
 
 [package.dev-dependencies]

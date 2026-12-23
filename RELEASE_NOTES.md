@@ -1,5 +1,10 @@
 # Release notes
 
+## [1.18.1] - 2026-12-23
+
+- LangChain: Stop A2A replies from including raw tool outputs in the response
+  artifact when the agent calls tools.
+
 ## [1.18.0] - 2026-12-17
 
 - Claude: Serve the REST API of ADK's `api_server`, so

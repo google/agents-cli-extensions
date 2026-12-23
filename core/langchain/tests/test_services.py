@@ -352,7 +352,8 @@ class TestPersistenceContext:
 
 
 class TestA2AThreadAndLifespanWiring:
-    def test_executor_forwards_context_id_as_thread_id(self, monkeypatch):
+    @staticmethod
+    def _load_a2a(monkeypatch, fake_agent):
         a2a_path = _EXTENSION_DIR / "app/app_utils/a2a.py"
         content_path = _EXTENSION_DIR / "app/app_utils/content.py"
 
@@ -363,16 +364,9 @@ class TestA2AThreadAndLifespanWiring:
         content_mod = importlib.util.module_from_spec(content_spec)
         content_spec.loader.exec_module(content_mod)
 
-        seen_configs: list[dict] = []
-
-        class FakeAgent:
-            async def astream(self, state, *, config=None, stream_mode=None):
-                seen_configs.append(config)
-                yield ("values", {"messages": [types.SimpleNamespace(content="hello")]})
-
         app_mod = types.ModuleType("app")
         agent_mod = types.ModuleType("app.agent")
-        agent_mod.root_agent = FakeAgent()  # type: ignore[attr-defined]
+        agent_mod.root_agent = fake_agent  # type: ignore[attr-defined]
         app_utils_mod = types.ModuleType("app.app_utils")
         routes_mod = types.ModuleType("a2a.server.routes")
         routes_mod.add_a2a_routes_to_fastapi = lambda *a, **k: None  # type: ignore[attr-defined]
@@ -401,6 +395,17 @@ class TestA2AThreadAndLifespanWiring:
         assert a2a_spec is not None and a2a_spec.loader is not None
         a2a_mod = importlib.util.module_from_spec(a2a_spec)
         a2a_spec.loader.exec_module(a2a_mod)
+        return a2a_mod
+
+    def test_executor_forwards_context_id_as_thread_id(self, monkeypatch):
+        seen_configs: list[dict] = []
+
+        class FakeAgent:
+            async def astream(self, state, *, config=None, stream_mode=None):
+                seen_configs.append(config)
+                yield ("values", {"messages": [types.SimpleNamespace(content="hello")]})
+
+        a2a_mod = self._load_a2a(monkeypatch, FakeAgent())
 
         class FakeEventQueue:
             async def enqueue_event(self, event):
@@ -424,6 +429,44 @@ class TestA2AThreadAndLifespanWiring:
         )
         asyncio.run(executor.execute(unthreaded_ctx, FakeEventQueue()))
         assert seen_configs == [{"configurable": {"thread_id": "task-99"}}]
+
+    def test_executor_streams_only_ai_message_chunks(self, monkeypatch):
+        class FakeAgent:
+            async def astream(self, state, *, config=None, stream_mode=None):
+                del state, config, stream_mode
+                chunks = [
+                    types.SimpleNamespace(type="human", content="check pay"),
+                    types.SimpleNamespace(type="ai", content=""),
+                    types.SimpleNamespace(
+                        type="tool", content='{"service": "pay", "error_rate": 0.12}'
+                    ),
+                    types.SimpleNamespace(
+                        type="ToolMessageChunk", content='{"partial": true}'
+                    ),
+                    types.SimpleNamespace(type="AIMessageChunk", content="Payments "),
+                    types.SimpleNamespace(type="ai", content="error rate is 12%."),
+                ]
+                for chunk in chunks:
+                    yield ("messages", (chunk, {}))
+
+        a2a_mod = self._load_a2a(monkeypatch, FakeAgent())
+
+        artifact_texts: list[str] = []
+
+        class RecordingQueue:
+            async def enqueue_event(self, event):
+                if hasattr(event, "artifact") and event.artifact.parts:
+                    artifact_texts.extend(p.text for p in event.artifact.parts)
+
+        executor = a2a_mod.LangGraphAgentExecutor(agent=FakeAgent())
+        fake_task = types.SimpleNamespace(id="task-1", context_id="ctx-1")
+        fake_ctx = types.SimpleNamespace(
+            get_user_input=lambda: "check pay",
+            current_task=fake_task,
+        )
+
+        asyncio.run(executor.execute(fake_ctx, RecordingQueue()))
+        assert "".join(artifact_texts) == "Payments error rate is 12%."
 
     def test_lifespan_preserves_custom_store_when_fallback_active(self, monkeypatch):
         fast_api_path = _EXTENSION_DIR / "app/fast_api_app.py"
